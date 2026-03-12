@@ -170,7 +170,7 @@ class CameraDeviceSessionTests : public ::testing::Test {
       received_results_.emplace(result->frame_number, std::move(result));
     } else {
       if (result->result_metadata != nullptr) {
-        // TODO(b/143902331): support partial results.
+        // Partial results are not fully supported. See b/143902331 for context.
         pending_result->second->result_metadata =
             std::move(result->result_metadata);
         pending_result->second->partial_result = result->partial_result;
