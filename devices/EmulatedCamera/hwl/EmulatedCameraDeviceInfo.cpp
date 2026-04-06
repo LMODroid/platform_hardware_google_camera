@@ -1269,8 +1269,8 @@ status_t EmulatedCameraDeviceInfo::InitializeEdgeDefaults() {
     if (ret == OK) {
       available_edge_modes_.insert(entry.data.u8, entry.data.u8 + entry.count);
     } else {
-      ALOGE("%s: No available edge modes!", __FUNCTION__);
-      return BAD_VALUE;
+      ALOGV("%s: No available edge modes!", __FUNCTION__);
+      return InitializeShadingDefaults();
     }
 
     report_edge_mode_ =
