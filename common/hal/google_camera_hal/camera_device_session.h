@@ -258,7 +258,8 @@ class CameraDeviceSession {
       std::vector<std::unique_ptr<CaptureResult>> results);
 
   // Notify error message with error code for stream of frame[frame_number].
-  // Caller is responsible to make sure this function is called only once for any frame.
+  // Caller is responsible to make sure this function is called only once for
+  // any frame.
   void NotifyErrorMessage(uint32_t frame_number, int32_t stream_id,
                           ErrorCode error_code);
 
@@ -468,6 +469,9 @@ class CameraDeviceSession {
 
   // Whether group concurrency is enabled.
   bool group_concurrency_enabled_ = false;
+
+  // Saved stream configuration mode.
+  StreamConfigurationMode stream_config_mode_ = StreamConfigurationMode::kNormal;
 };
 
 }  // namespace google_camera_hal
