@@ -722,6 +722,8 @@ status_t CameraDeviceSession::ConfigureStreams(
 
   multi_res_reprocess_ = stream_config.multi_resolution_input_image;
 
+  stream_config_mode_ = stream_config.operation_mode;
+
   // TODO: We would ideally want this to be a part of CreateCaptureSession,
   // which internally calls IsStreamCombinationSupported. However this
   // IsStreamCombinationSupported doesn't match the
@@ -1454,7 +1456,11 @@ status_t CameraDeviceSession::ProcessCaptureRequest(
             OK) {
           ALOGE("%s: Tracking requested quota buffers failed", __FUNCTION__);
         }
-      } else if (requests.size() == 1) {
+      } else if (requests.size() == 1 ||
+                 stream_config_mode_ !=
+                     StreamConfigurationMode::kConstrainedHighSpeed) {
+        // Batch processing is only enabled for constrained high speed mode.
+        // For normal mode, process requests individually.
         std::shared_lock session_lock(capture_session_lock_);
         if (capture_session_ == nullptr) {
           ALOGE("%s: Capture session wasn't created.", __FUNCTION__);
