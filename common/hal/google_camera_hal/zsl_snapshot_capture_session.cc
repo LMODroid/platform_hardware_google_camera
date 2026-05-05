@@ -192,9 +192,7 @@ bool ZslSnapshotCaptureSession::IsStreamConfigurationSupported(
     }
     if (utils::IsJPEGSnapshotStream(stream) ||
         utils::IsYUVSnapshotStream(stream)) {
-      if (utils::IsSoftwareDenoiseEligibleSnapshotStream(stream)) {
-        has_eligible_snapshot_stream = true;
-      }
+      has_eligible_snapshot_stream = true;
     } else if (utils::IsPreviewStream(stream)) {
       has_preview_stream = true;
       if (utils::IsHdrStream(stream)) {
