@@ -17,6 +17,8 @@
 #ifndef HARDWARE_GOOGLE_CAMERA_HAL_GOOGLE_CAMERA_HAL_CAMERA_DEVICE__SESSION_H_
 #define HARDWARE_GOOGLE_CAMERA_HAL_GOOGLE_CAMERA_HAL_CAMERA_DEVICE__SESSION_H_
 
+#include <android-base/thread_annotations.h>
+
 #include <map>
 #include <memory>
 #include <set>
@@ -428,7 +430,8 @@ class CameraDeviceSession {
   // Map from frame number to a set of stream ids, which exist in
   // request[frame number] - only used by hal buffer managed streams
   // Protected by request_record_lock_;
-  std::map<uint32_t, std::set<int32_t>> pending_request_streams_;
+  std::map<uint32_t, std::set<int32_t>> pending_request_streams_
+      GUARDED_BY(request_record_lock_);
 
   // Set of requests that have been notified for ERROR_REQUEST during buffer
   // request stage.

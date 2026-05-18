@@ -1270,6 +1270,8 @@ void CameraDeviceSession::CheckRequestForStreamBufferCacheManager(
     return;
   }
 
+  std::lock_guard<std::mutex> lock(request_record_lock_);
+
   // Note: This function should only be called if buffer_management_used_
   // is true.
   if (pending_request_streams_.empty()) {
@@ -1279,7 +1281,6 @@ void CameraDeviceSession::CheckRequestForStreamBufferCacheManager(
   // Add streams into pending_request_streams_
   uint32_t frame_number = request.frame_number;
   if (*need_to_process) {
-    std::lock_guard<std::mutex> lock(request_record_lock_);
     pending_results_.insert(frame_number);
     for (auto& stream_buffer : request.output_buffers) {
       bool is_hal_buffer_managed =
