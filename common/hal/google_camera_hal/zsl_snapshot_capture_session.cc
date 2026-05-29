@@ -750,7 +750,18 @@ status_t ZslSnapshotCaptureSession::ProcessRequest(const CaptureRequest& request
 
 status_t ZslSnapshotCaptureSession::Flush() {
   ATRACE_CALL();
-  return realtime_request_processor_->Flush();
+  status_t res = realtime_request_processor_->Flush();
+  if (res != OK) {
+    ALOGE("%s: realtime_request_processor_->Flush() failed: %d",
+          __FUNCTION__, res);
+    return res;
+  }
+  res = snapshot_request_processor_->Flush();
+  if (res != OK) {
+    ALOGE("%s: snapshot_request_processor_->Flush() failed: %d",
+          __FUNCTION__, res);
+  }
+  return res;
 }
 
 void ZslSnapshotCaptureSession::RepeatingRequestEnd(
