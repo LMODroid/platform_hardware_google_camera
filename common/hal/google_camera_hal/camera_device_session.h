@@ -230,7 +230,7 @@ class CameraDeviceSession {
   // Request buffers from stream buffer cache manager
   status_t RequestBuffersFromStreamBufferCacheManager(
       int32_t stream_id, uint32_t num_buffers,
-      std::vector<StreamBuffer>* buffers, uint32_t frame_number);
+      std::vector<StreamBuffer>* buffers);
 
   // Register configured streams into stream buffer cache manager
   status_t RegisterStreamsIntoCacheManagerLocked(
