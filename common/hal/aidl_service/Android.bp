@@ -103,7 +103,6 @@ cc_defaults {
         "libgooglecamerahal",
         "libgooglecamerahalprofiling",
         "libgooglecamerahalutils",
-        "libhidlbase",
         "liblog",
         "libui",
         "libutils",

@@ -22,7 +22,6 @@
 #include <android/binder_process.h>
 #include <apex_update_listener.h>
 #include <cutils/properties.h>
-#include <hidl/HidlTransportSupport.h>
 #include <log/log.h>
 #include <malloc.h>
 #include <utils/AndroidThreads.h>
@@ -49,11 +48,7 @@ int CameraServiceMain(const CameraServiceOptions& options) {
   timespec start_time;
   clock_gettime(CLOCK_BOOTTIME, &start_time);
   mallopt(M_DECAY_TIME, 1);
-  android::hardware::configureRpcThreadpool(/*maxThreads=*/6,
-                                            /*callerWillJoin=*/true);
 
-  // Don't depend on vndbinder setting up threads in case we stop using them
-  // some day
   ABinderProcess_setThreadPoolMaxThreadCount(6);
   ABinderProcess_startThreadPool();
 
