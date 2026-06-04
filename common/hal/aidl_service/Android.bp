@@ -84,6 +84,7 @@ cc_defaults {
         "aidl_thermal_utils.cc",
         "aidl_utils.cc",
         "libc_wrappers.cc",
+        "aidl_service.cc",
     ],
     generated_headers: [
         "aidl_camera_build_version",
@@ -128,7 +129,7 @@ cc_defaults {
         "camera_service_defaults_common",
     ],
     srcs: [
-        "aidl_service.cc",
+        "aidl_service_main.cc",
     ],
     vintf_fragment_modules: ["hardware_camera_vintf"],
 }
