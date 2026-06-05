@@ -18,10 +18,8 @@
 
 #include "aidl_service.h"
 
-#ifdef LAZY_SERVICE
-constexpr bool kLazyService = true;
-#else
-constexpr bool kLazyService = false;
+#ifndef LAZY_SERVICE
+#define LAZY_SERVICE false
 #endif
 
 #ifdef __ANDROID_APEX__
@@ -33,7 +31,7 @@ constexpr std::string_view kApexName = "";
 int main() {
   android::hardware::camera::CameraServiceOptions options = {
       .apex_name = kApexName,
-      .is_lazy = kLazyService,
+      .is_lazy = LAZY_SERVICE,
   };
 
   return android::hardware::camera::CameraServiceMain(options);
