@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+#include <string_view>
+
 #include "aidl_service.h"
 
 #ifdef LAZY_SERVICE
@@ -22,8 +24,15 @@ constexpr bool kLazyService = true;
 constexpr bool kLazyService = false;
 #endif
 
+#ifdef __ANDROID_APEX__
+constexpr std::string_view kApexName = "com.google.pixel.camera.hal";
+#else
+constexpr std::string_view kApexName = "";
+#endif
+
 int main() {
   android::hardware::camera::CameraServiceOptions options = {
+      .apex_name = kApexName,
       .is_lazy = kLazyService,
   };
 

@@ -60,15 +60,15 @@ int CameraServiceMain(const CameraServiceOptions& options) {
                std::to_string(kHalManifestBuildNumber).c_str());
   property_set("vendor.camera.hal.build_id", kAndroidBuildId);
   auto start_on_update =
-      ApexUpdateListener::Make("com.google.pixel.camera.hal", [](auto, auto) {
+      ApexUpdateListener::Make(options.apex_name, [](auto, auto) {
         ALOGI("APEX version updated. starting.");
         exit(0);
       });
   ALOGI(
-      "Using ApexUpdateListener: %p Start Count: %d Current Version: %s "
+      "Using ApexUpdateListener: %.*s Start Count: %d Current Version: %s "
       "(%" PRId64 ")",
-      start_on_update.get(), start_count, kAndroidBuildId,
-      kHalManifestBuildNumber);
+      static_cast<int>(options.apex_name.size()), options.apex_name.data(),
+      start_count, kAndroidBuildId, kHalManifestBuildNumber);
 #else
   ALOGI("Not using ApexUpdateListener since not running in an apex.");
 #endif
