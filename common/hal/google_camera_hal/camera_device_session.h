@@ -17,6 +17,8 @@
 #ifndef HARDWARE_GOOGLE_CAMERA_HAL_GOOGLE_CAMERA_HAL_CAMERA_DEVICE__SESSION_H_
 #define HARDWARE_GOOGLE_CAMERA_HAL_GOOGLE_CAMERA_HAL_CAMERA_DEVICE__SESSION_H_
 
+#include <android-base/thread_annotations.h>
+
 #include <map>
 #include <memory>
 #include <set>
@@ -57,6 +59,9 @@ struct CameraDeviceSessionCallback {
 
   // Callback to return stream buffers.
   ReturnStreamBuffersFunc return_stream_buffers;
+
+  // Callback to updatet pending buffer.
+  NotifyOverridePendingBufferFunc notify_override_pending_buffer;
 };
 
 // Defines callbacks to get thermal information.
@@ -242,6 +247,11 @@ class CameraDeviceSession {
   // Process the batched notification returned from the HWL
   void NotifyBatch(const std::vector<NotifyMessage>& results);
 
+  // Override the pending request for concurrent MRIR
+  void OverridePendingRequest(
+      uint32_t frame_number,
+      const std::vector<StreamGroupState>& stream_group_state);
+
   // Process the capture result returned from the HWL
   void ProcessCaptureResult(std::unique_ptr<CaptureResult> result);
 
@@ -250,7 +260,8 @@ class CameraDeviceSession {
       std::vector<std::unique_ptr<CaptureResult>> results);
 
   // Notify error message with error code for stream of frame[frame_number].
-  // Caller is responsible to make sure this function is called only once for any frame.
+  // Caller is responsible to make sure this function is called only once for
+  // any frame.
   void NotifyErrorMessage(uint32_t frame_number, int32_t stream_id,
                           ErrorCode error_code);
 
@@ -419,7 +430,8 @@ class CameraDeviceSession {
   // Map from frame number to a set of stream ids, which exist in
   // request[frame number] - only used by hal buffer managed streams
   // Protected by request_record_lock_;
-  std::map<uint32_t, std::set<int32_t>> pending_request_streams_;
+  std::map<uint32_t, std::set<int32_t>> pending_request_streams_
+      GUARDED_BY(request_record_lock_);
 
   // Set of requests that have been notified for ERROR_REQUEST during buffer
   // request stage.
@@ -457,6 +469,12 @@ class CameraDeviceSession {
 
   // Whether measure the time of buffer allocation
   bool measure_buffer_allocation_time_ = false;
+
+  // Whether group concurrency is enabled.
+  bool group_concurrency_enabled_ = false;
+
+  // Saved stream configuration mode.
+  StreamConfigurationMode stream_config_mode_ = StreamConfigurationMode::kNormal;
 };
 
 }  // namespace google_camera_hal

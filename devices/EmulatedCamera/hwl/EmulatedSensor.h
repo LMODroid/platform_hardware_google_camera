@@ -82,8 +82,9 @@
 #include <functional>
 
 #include "Base.h"
-#include "EmulatedScene.h"
+#include "IFrameSource.h"
 #include "JpegCompressor.h"
+#include "SensorCharacteristics.h"
 #include "utils/Mutex.h"
 #include "utils/StreamConfigurationMap.h"
 #include "utils/Thread.h"
@@ -91,119 +92,42 @@
 
 namespace android {
 
+using framesource::IFrameSource;
+
 using google_camera_hal::ColorSpaceProfile;
 using google_camera_hal::DynamicRangeProfile;
 using google_camera_hal::HwlPipelineCallback;
 using google_camera_hal::HwlPipelineResult;
 using google_camera_hal::StreamConfiguration;
+using google_camera_hal::StreamGroupState;
 
 using hardware::graphics::common::V1_2::Dataspace;
-
-/*
- * Default to sRGB with D65 white point
- */
-struct ColorFilterXYZ {
-  float rX = 3.2406f;
-  float rY = -1.5372f;
-  float rZ = -0.4986f;
-  float grX = -0.9689f;
-  float grY = 1.8758f;
-  float grZ = 0.0415f;
-  float gbX = -0.9689f;
-  float gbY = 1.8758f;
-  float gbZ = 0.0415f;
-  float bX = 0.0557f;
-  float bY = -0.2040f;
-  float bZ = 1.0570f;
-};
-
-struct ForwardMatrix {
-  float rX = 0.4355f;
-  float gX = 0.3848f;
-  float bX = 0.1425f;
-  float rY = 0.2216f;
-  float gY = 0.7168f;
-  float bY = 0.0605f;
-  float rZ = 0.0137f;
-  float gZ = 0.0967f;
-  float bZ = 0.7139f;
-};
-
-struct RgbRgbMatrix {
-  float rR;
-  float gR;
-  float bR;
-  float rG;
-  float gG;
-  float bG;
-  float rB;
-  float gB;
-  float bB;
-};
-
-typedef std::unordered_map<DynamicRangeProfile,
-                           std::unordered_set<DynamicRangeProfile>>
-    DynamicRangeProfileMap;
-
-typedef std::unordered_map<
-    ColorSpaceProfile,
-    std::unordered_map<int, std::unordered_set<DynamicRangeProfile>>>
-    ColorSpaceProfileMap;
-
-struct SensorCharacteristics {
-  size_t width = 0;
-  size_t height = 0;
-  size_t full_res_width = 0;
-  size_t full_res_height = 0;
-  nsecs_t exposure_time_range[2] = {0};
-  nsecs_t frame_duration_range[2] = {0};
-  int32_t sensitivity_range[2] = {0};
-  camera_metadata_enum_android_sensor_info_color_filter_arrangement
-      color_arangement = ANDROID_SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_RGGB;
-  ColorFilterXYZ color_filter;
-  ForwardMatrix forward_matrix;
-  uint32_t max_raw_value = 0;
-  uint32_t black_level_pattern[4] = {0};
-  uint32_t max_raw_streams = 0;
-  uint32_t max_processed_streams = 0;
-  uint32_t max_stalling_streams = 0;
-  uint32_t max_input_streams = 0;
-  uint32_t physical_size[2] = {0};
-  bool is_flash_supported = false;
-  uint32_t lens_shading_map_size[2] = {0};
-  uint32_t max_pipeline_depth = 0;
-  uint32_t orientation = 0;
-  bool is_front_facing = false;
-  bool quad_bayer_sensor = false;
-  bool is_10bit_dynamic_range_capable = false;
-  DynamicRangeProfileMap dynamic_range_profiles;
-  bool support_stream_use_case = false;
-  int64_t end_valid_stream_use_case =
-      ANDROID_SCALER_AVAILABLE_STREAM_USE_CASES_VIDEO_CALL;
-  bool support_color_space_profiles = false;
-  ColorSpaceProfileMap color_space_profiles;
-  int32_t raw_crop_region_zoomed[4] = {0};
-  int32_t raw_crop_region_unzoomed[4] = {0};
-  int32_t timestamp_source = ANDROID_SENSOR_INFO_TIMESTAMP_SOURCE_UNKNOWN;
-};
-
-// Maps logical/physical camera ids to sensor characteristics
-typedef std::unordered_map<uint32_t, SensorCharacteristics> LogicalCharacteristics;
 
 class EmulatedSensor : private Thread, public virtual RefBase {
  public:
   EmulatedSensor();
   ~EmulatedSensor();
 
+  struct SensorBinningFactorInfo {
+    bool has_raw_stream = false;
+    bool has_non_raw_stream = false;
+    bool quad_bayer_sensor = false;
+    bool max_res_request = false;
+    bool has_cropped_raw_stream = false;
+    bool raw_in_sensor_zoom_applied = false;
+  };
+
   static android_pixel_format_t OverrideFormat(
       android_pixel_format_t format, DynamicRangeProfile dynamic_range_profile) {
     switch (dynamic_range_profile) {
       case ANDROID_REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES_MAP_STANDARD:
+      case ANDROID_REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES_MAP_STANDARD_SMPTE_2094_50:
         if (format == HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED) {
           return HAL_PIXEL_FORMAT_YCBCR_420_888;
         }
         break;
       case ANDROID_REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES_MAP_HLG10:
+      case ANDROID_REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES_MAP_HLG10_SMPTE_2094_50:
         if (format == HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED) {
           return static_cast<android_pixel_format_t>(
               HAL_PIXEL_FORMAT_YCBCR_P010);
@@ -254,36 +178,17 @@ class EmulatedSensor : private Thread, public virtual RefBase {
    */
 
   status_t StartUp(uint32_t logical_camera_id,
-                   std::unique_ptr<LogicalCharacteristics> logical_chars);
+                   std::unique_ptr<LogicalCharacteristics> logical_chars,
+                   const FrameSourceConfig& source_config);
   status_t ShutDown();
 
   /*
    * Physical camera settings control
    */
-  struct SensorSettings {
-    nsecs_t exposure_time = 0;
-    nsecs_t frame_duration = 0;
-    uint32_t gain = 0;  // ISO
-    uint32_t lens_shading_map_mode;
-    bool report_neutral_color_point = false;
-    bool report_green_split = false;
-    bool report_noise_profile = false;
-    float zoom_ratio = 1.0f;
-    bool report_rotate_and_crop = false;
-    uint8_t rotate_and_crop = ANDROID_SCALER_ROTATE_AND_CROP_NONE;
-    bool report_video_stab = false;
-    uint8_t video_stab = ANDROID_CONTROL_VIDEO_STABILIZATION_MODE_OFF;
-    bool report_edge_mode = false;
-    uint8_t edge_mode = ANDROID_EDGE_MODE_OFF;
-    uint8_t sensor_pixel_mode = ANDROID_SENSOR_PIXEL_MODE_DEFAULT;
-    uint8_t test_pattern_mode = ANDROID_SENSOR_TEST_PATTERN_MODE_OFF;
-    uint32_t test_pattern_data[4] = {0, 0, 0, 0};
-    uint32_t screen_rotation = 0;
-    uint32_t timestamp_source = ANDROID_SENSOR_INFO_TIMESTAMP_SOURCE_UNKNOWN;
-  };
+  using SensorSettings = android::SensorSettings;
 
   // Maps physical and logical camera ids to individual device settings
-  typedef std::unordered_map<uint32_t, SensorSettings> LogicalCameraSettings;
+  using LogicalCameraSettings = android::LogicalCameraSettings;
 
   void SetCurrentRequest(std::unique_ptr<LogicalCameraSettings> logical_settings,
                          std::unique_ptr<HwlPipelineResult> result,
@@ -320,10 +225,6 @@ class EmulatedSensor : private Thread, public virtual RefBase {
   static const uint8_t kPipelineDepth;
 
  private:
-  // Scene stabilization
-  static const uint32_t kRegularSceneHandshake;
-  static const uint32_t kReducedSceneHandshake;
-
   /**
    * Logical characteristics
    */
@@ -331,19 +232,7 @@ class EmulatedSensor : private Thread, public virtual RefBase {
 
   uint32_t logical_camera_id_ = 0;
 
-  static const nsecs_t kMinVerticalBlank;
-
   // Sensor sensitivity, approximate
-
-  static const float kSaturationVoltage;
-  static const uint32_t kSaturationElectrons;
-  static const float kVoltsPerLuxSecond;
-  static const float kElectronsPerLuxSecond;
-
-  static const float kReadNoiseStddevBeforeGain;  // In electrons
-  static const float kReadNoiseStddevAfterGain;   // In raw digital units
-  static const float kReadNoiseVarBeforeGain;
-  static const float kReadNoiseVarAfterGain;
   static const camera_metadata_rational kNeutralColorPoint[3];
   static const float kGreenSplit;
 
@@ -352,12 +241,6 @@ class EmulatedSensor : private Thread, public virtual RefBase {
   static const uint32_t kMaxStallingStreams;
   static const uint32_t kMaxInputStreams;
   static const uint32_t kMaxLensShadingMapSize[2];
-  static const int32_t kFixedBitPrecision;
-  static const int32_t kSaturationPoint;
-
-  std::vector<int32_t> gamma_table_sRGB_;
-  std::vector<int32_t> gamma_table_smpte170m_;
-  std::vector<int32_t> gamma_table_hlg_;
 
   Mutex control_mutex_;  // Lock before accessing control parameters
   // Start of control parameters
@@ -372,8 +255,6 @@ class EmulatedSensor : private Thread, public virtual RefBase {
 
   // End of control parameters
 
-  unsigned int rand_seed_ = 1;
-
   /**
    * Inherited Thread virtual overrides, and members only used by the
    * processing thread
@@ -383,78 +264,13 @@ class EmulatedSensor : private Thread, public virtual RefBase {
   nsecs_t next_capture_time_;
   nsecs_t next_readout_time_;
 
-  struct SensorBinningFactorInfo {
-    bool has_raw_stream = false;
-    bool has_non_raw_stream = false;
-    bool quad_bayer_sensor = false;
-    bool max_res_request = false;
-    bool has_cropped_raw_stream = false;
-    bool raw_in_sensor_zoom_applied = false;
-  };
-
+  std::unique_ptr<IFrameSource> frame_source_;
   std::map<uint32_t, SensorBinningFactorInfo> sensor_binning_factor_info_;
 
-  std::unique_ptr<EmulatedScene> scene_;
-
-  RgbRgbMatrix rgb_rgb_matrix_;
-
-  static EmulatedScene::ColorChannels GetQuadBayerColor(uint32_t x, uint32_t y);
-
-  static void RemosaicQuadBayerBlock(uint16_t* img_in, uint16_t* img_out,
-                                     int xstart, int ystart,
-                                     int row_stride_in_bytes);
-
-  static status_t RemosaicRAW16Image(uint16_t* img_in, uint16_t* img_out,
-                                     size_t row_stride_in_bytes,
-                                     const SensorCharacteristics& chars);
-
-  void CaptureRawBinned(uint8_t* img, size_t row_stride_in_bytes, uint32_t gain,
-                        const SensorCharacteristics& chars);
-
-  void CaptureRawFullRes(uint8_t* img, size_t row_stride_in_bytes,
-                         uint32_t gain, const SensorCharacteristics& chars);
-  void CaptureRawInSensorZoom(uint8_t* img, size_t row_stride_in_bytes,
-                              uint32_t gain, const SensorCharacteristics& chars);
-  void CaptureRaw(uint8_t* img, size_t row_stride_in_bytes, uint32_t gain,
-                  const SensorCharacteristics& chars, bool in_sensor_zoom,
-                  bool binned);
-
-  enum RGBLayout { RGB, RGBA, ARGB };
-  void CaptureRGB(uint8_t* img, uint32_t width, uint32_t height,
-                  uint32_t stride, RGBLayout layout, uint32_t gain,
-                  int32_t color_space, const SensorCharacteristics& chars);
-  void CaptureYUV420(YCbCrPlanes yuv_layout, uint32_t width, uint32_t height,
-                     uint32_t gain, float zoom_ratio, bool rotate,
-                     int32_t color_space, const SensorCharacteristics& chars);
-  void CaptureDepth(uint8_t* img, uint32_t gain, uint32_t width, uint32_t height,
-                    uint32_t stride, const SensorCharacteristics& chars);
-  void RgbToRgb(uint32_t* r_count, uint32_t* g_count, uint32_t* b_count);
-  void CalculateRgbRgbMatrix(int32_t color_space,
-                             const SensorCharacteristics& chars);
-
-  struct YUV420Frame {
-    uint32_t width = 0;
-    uint32_t height = 0;
-    YCbCrPlanes planes;
-  };
-
-  enum ProcessType { REPROCESS, HIGH_QUALITY, REGULAR };
-  status_t ProcessYUV420(const YUV420Frame& input, const YUV420Frame& output,
-                         uint32_t gain, ProcessType process_type,
-                         float zoom_ratio, bool rotate_and_crop,
-                         int32_t color_space,
-                         const SensorCharacteristics& chars);
-
-  inline int32_t ApplysRGBGamma(int32_t value, int32_t saturation);
-  inline int32_t ApplySMPTE170MGamma(int32_t value, int32_t saturation);
-  inline int32_t ApplyST2084Gamma(int32_t value, int32_t saturation);
-  inline int32_t ApplyHLGGamma(int32_t value, int32_t saturation);
-  inline int32_t GammaTable(int32_t value, int32_t color_space);
-
   bool WaitForVSyncLocked(nsecs_t reltime);
-  void CalculateAndAppendNoiseProfile(float gain /*in ISO*/,
-                                      float base_gain_factor,
-                                      HalCameraMetadata* result /*out*/);
+
+  void CalculateBinningInfo(uint32_t camera_id, const SensorSettings& settings,
+                            const Buffers& buffers, bool is_reprocess);
 
   void ReturnResults(HwlPipelineCallback callback,
                      std::unique_ptr<LogicalCameraSettings> settings,
@@ -462,9 +278,11 @@ class EmulatedSensor : private Thread, public virtual RefBase {
                      bool reprocess_request,
                      std::unique_ptr<HwlPipelineResult> partial_result);
 
-  static float GetBaseGainFactor(float max_raw_value) {
-    return max_raw_value / EmulatedSensor::kSaturationElectrons;
-  }
+  static std::vector<StreamGroupState> GetStreamGroupState(
+      const Buffers& output_buffers);
+
+  void UpdateBinningMetadata(uint32_t camera_id, bool reprocess_request,
+                             HalCameraMetadata* metadata);
 
   nsecs_t getSystemTimeWithSource(uint32_t timestamp_source);
 };

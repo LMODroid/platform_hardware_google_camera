@@ -55,20 +55,21 @@ SnapshotResultProcessor::SnapshotResultProcessor(
 void SnapshotResultProcessor::SetResultCallback(
     ProcessCaptureResultFunc process_capture_result, NotifyFunc notify,
     ProcessBatchCaptureResultFunc /*process_batch_capture_result*/,
-    NotifyBatchFunc /*notify_batch*/) {
+    NotifyBatchFunc /*notify_batch*/,
+    NotifyOverridePendingBufferFunc /*override_pending_buffer*/) {
   ATRACE_CALL();
   std::lock_guard<std::mutex> lock(callback_lock_);
   process_capture_result_ = process_capture_result;
   notify_ = notify;
 }
 
-status_t SnapshotResultProcessor::AddPendingRequests(
-    const std::vector<ProcessBlockRequest>& process_block_requests,
+status_t SnapshotResultProcessor::AddPendingRequest(
+    const ProcessBlockRequest& process_block_request,
     const CaptureRequest& remaining_session_request) {
   ATRACE_CALL();
   // This is the last result processor. Validity check if requests contains
   // all remaining output buffers.
-  if (!hal_utils::AreAllRemainingBuffersRequested(process_block_requests,
+  if (!hal_utils::AreAllRemainingBuffersRequested(process_block_request,
                                                   remaining_session_request)) {
     ALOGE("%s: Some output buffers will not be completed.", __FUNCTION__);
     return BAD_VALUE;

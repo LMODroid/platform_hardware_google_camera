@@ -84,15 +84,16 @@ cc_defaults {
         "aidl_thermal_utils.cc",
         "aidl_utils.cc",
         "libc_wrappers.cc",
+        "aidl_service.cc",
     ],
     generated_headers: [
         "aidl_camera_build_version",
     ],
     compile_multilib: "first",
     shared_libs: [
-        "android.hardware.camera.device-V3-ndk",
+        "android.hardware.camera.device-V4-ndk",
         "android.hardware.camera.common-V1-ndk",
-        "android.hardware.camera.provider-V3-ndk",
+        "android.hardware.camera.provider-V4-ndk",
         "android.hardware.thermal-V1-ndk",
         "libbinder_ndk",
         "libbase",
@@ -102,7 +103,6 @@ cc_defaults {
         "libgooglecamerahal",
         "libgooglecamerahalprofiling",
         "libgooglecamerahalutils",
-        "libhidlbase",
         "liblog",
         "libui",
         "libutils",
@@ -116,15 +116,21 @@ cc_defaults {
     ],
 }
 
+vintf_fragment {
+    name: "hardware_camera_vintf",
+    src: "android.hardware.camera.provider@2.7-service-google.xml",
+    soc_specific: true,
+}
+
 cc_defaults {
     name: "hardware_camera_service_defaults",
     defaults: [
         "camera_service_defaults_common",
     ],
     srcs: [
-        "aidl_service.cc",
+        "aidl_service_main.cc",
     ],
-    vintf_fragments: [":android.hardware.camera.provider@2.7-service-google.xml"],
+    vintf_fragment_modules: ["hardware_camera_vintf"],
 }
 
 cc_binary {
@@ -144,9 +150,4 @@ cc_binary {
     ],
     init_rc: ["android.hardware.camera.provider@2.7-service-google-lazy.rc"],
     cflags: ["-DLAZY_SERVICE"],
-}
-
-filegroup {
-    name: "android.hardware.camera.provider@2.7-service-google.xml",
-    srcs: ["android.hardware.camera.provider@2.7-service-google.xml"],
 }

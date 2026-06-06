@@ -14,13 +14,15 @@
  * limitations under the License.
  */
 
+#include "system/camera_metadata.h"
+#include "utils/Errors.h"
 #define LOG_TAG "EmulatedCameraDeviceInfo"
 #define ATRACE_TAG ATRACE_TAG_CAMERA
 
-#include "EmulatedCameraDeviceInfo.h"
-
 #include <inttypes.h>
 #include <log/log.h>
+
+#include "EmulatedCameraDeviceInfo.h"
 
 namespace android {
 
@@ -245,7 +247,7 @@ status_t EmulatedCameraDeviceInfo::InitializeSensorDefaults() {
                                 test_pattern_data, 4);
   }
 
-  return OK;
+  return InitializeLogicalMultiCameraDefaults();
 }
 
 status_t EmulatedCameraDeviceInfo::InitializeStatisticsDefaults() {
@@ -584,9 +586,11 @@ status_t EmulatedCameraDeviceInfo::InitializeControlAEDefaults() {
     return BAD_VALUE;
   }
 
-  ret = static_metadata_->Get(ANDROID_CONTROL_AE_AVAILABLE_PRIORITY_MODES, &entry);
+  ret = static_metadata_->Get(ANDROID_CONTROL_AE_AVAILABLE_PRIORITY_MODES,
+                              &entry);
   if (ret == OK) {
-    available_ae_priority_modes_.insert(entry.data.u8, entry.data.u8 + entry.count);
+    available_ae_priority_modes_.insert(entry.data.u8,
+                                        entry.data.u8 + entry.count);
   } else {
     ALOGV("%s: No available AE priority modes!", __FUNCTION__);
   }
@@ -1139,9 +1143,7 @@ status_t EmulatedCameraDeviceInfo::InitializeControlDefaults() {
         if (ae_lock_available_) {
           default_requests_[idx]->Set(ANDROID_CONTROL_AE_LOCK, &ae_lock, 1);
         }
-        if (awb_lock_available_) {
-          default_requests_[idx]->Set(ANDROID_CONTROL_AWB_LOCK, &awb_lock, 1);
-        }
+        default_requests_[idx]->Set(ANDROID_CONTROL_AWB_LOCK, &awb_lock, 1);
         if (scenes_supported_) {
           default_requests_[idx]->Set(ANDROID_CONTROL_SCENE_MODE, &scene_mode,
                                       1);
@@ -1267,8 +1269,8 @@ status_t EmulatedCameraDeviceInfo::InitializeEdgeDefaults() {
     if (ret == OK) {
       available_edge_modes_.insert(entry.data.u8, entry.data.u8 + entry.count);
     } else {
-      ALOGE("%s: No available edge modes!", __FUNCTION__);
-      return BAD_VALUE;
+      ALOGV("%s: No available edge modes!", __FUNCTION__);
+      return InitializeShadingDefaults();
     }
 
     report_edge_mode_ =
@@ -1840,6 +1842,14 @@ status_t EmulatedCameraDeviceInfo::InitializeInfoDefaults() {
       (supported_hw_level_ == ANDROID_INFO_SUPPORTED_HARDWARE_LEVEL_FULL) ||
       (supported_hw_level_ == ANDROID_INFO_SUPPORTED_HARDWARE_LEVEL_3);
 
+  ret = static_metadata_->Get(ANDROID_INFO_DEVICE_TYPE, &entry);
+  if (!((ret == OK) && (entry.count == 1))) {
+    ALOGE("%s: No available device type!", __FUNCTION__);
+    return BAD_VALUE;
+  }
+
+  device_type_ = entry.data.u8[0];
+
   return InitializeReprocessDefaults();
 }
 
@@ -2003,6 +2013,35 @@ status_t EmulatedCameraDeviceInfo::InitializeRequestDefaults() {
   }
 
   return InitializeInfoDefaults();
+}
+
+status_t EmulatedCameraDeviceInfo::InitializeLogicalMultiCameraDefaults() {
+  bool supports_logical_multi_camera = SupportsCapability(
+      ANDROID_REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA);
+
+  if (supports_logical_multi_camera) {
+    if (available_requests_.find(
+            ANDROID_LOGICAL_MULTI_CAMERA_ADDITIONAL_RESULTS) !=
+        available_requests_.end()) {
+      if (available_results_.find(
+              ANDROID_LOGICAL_MULTI_CAMERA_ADDITIONAL_RESULTS) !=
+          available_requests_.end()) {
+        for (size_t templateIdx = 0; templateIdx < kTemplateCount;
+             templateIdx++) {
+          if (default_requests_[templateIdx].get() == nullptr) {
+            continue;
+          }
+          uint8_t default_additional_results =
+              ANDROID_LOGICAL_MULTI_CAMERA_ADDITIONAL_RESULTS_OFF;
+          default_requests_[templateIdx]->Set(
+              ANDROID_LOGICAL_MULTI_CAMERA_ADDITIONAL_RESULTS,
+              &default_additional_results, 1);
+        }
+      }
+    }
+  }
+
+  return OK;
 }
 
 bool EmulatedCameraDeviceInfo::SupportsCapability(uint8_t cap) {

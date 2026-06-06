@@ -92,28 +92,28 @@ status_t BasicRequestProcessor::ProcessRequest(const CaptureRequest& request) {
     return NO_INIT;
   }
 
-  CaptureRequest block_request;
-  block_request.frame_number = request.frame_number;
-  block_request.settings = HalCameraMetadata::Clone(request.settings.get());
-  block_request.input_buffers = request.input_buffers;
-  block_request.input_width = request.input_width;
-  block_request.input_height = request.input_height;
+  return process_block_->ProcessRequest(
+      ProcessBlockRequest{.request = request.Clone()}, request);
+}
 
-  for (auto& metadata : request.input_buffer_metadata) {
-    block_request.input_buffer_metadata.push_back(
-        HalCameraMetadata::Clone(metadata.get()));
+status_t BasicRequestProcessor::ProcessBatchRequest(
+    const std::vector<CaptureRequest>& requests) {
+  ATRACE_CALL();
+  std::shared_lock lock(process_block_shared_lock_);
+  if (process_block_ == nullptr) {
+    ALOGE("%s: Not configured yet.", __FUNCTION__);
+    return NO_INIT;
   }
 
-  block_request.output_buffers = request.output_buffers;
-  for (auto& [camera_id, physical_metadata] : request.physical_camera_settings) {
-    block_request.physical_camera_settings[camera_id] =
-        HalCameraMetadata::Clone(physical_metadata.get());
+  std::vector<ProcessBlockRequest> process_block_requests;
+  process_block_requests.reserve(requests.size());
+  for (const auto& request : requests) {
+    process_block_requests.push_back(
+        ProcessBlockRequest{.request = request.Clone()});
   }
 
-  std::vector<ProcessBlockRequest> block_requests(1);
-  block_requests[0].request = std::move(block_request);
-
-  return process_block_->ProcessRequests(block_requests, request);
+  return process_block_->ProcessBatchRequest(std::move(process_block_requests),
+                                             requests);
 }
 
 status_t BasicRequestProcessor::Flush() {

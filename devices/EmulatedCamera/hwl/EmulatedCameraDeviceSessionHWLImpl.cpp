@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
 #define LOG_TAG "EmulatedCameraDevSession"
 #define ATRACE_TAG ATRACE_TAG_CAMERA
 
@@ -27,6 +28,7 @@
 #include <memory>
 
 #include "EmulatedSensor.h"
+#include "hwl_types.h"
 #include "utils.h"
 #include "utils/HWLUtils.h"
 
@@ -78,7 +80,8 @@ std::unique_ptr<EmulatedCameraDeviceSessionHwlImpl>
 EmulatedCameraDeviceSessionHwlImpl::Create(
     uint32_t camera_id, std::unique_ptr<EmulatedCameraDeviceInfo> device_info,
     PhysicalDeviceMapPtr physical_devices,
-    std::shared_ptr<EmulatedTorchState> torch_state) {
+    std::shared_ptr<EmulatedTorchState> torch_state,
+    const FrameSourceConfig& source_config) {
   ATRACE_CALL();
   if (device_info.get() == nullptr) {
     return nullptr;
@@ -86,7 +89,7 @@ EmulatedCameraDeviceSessionHwlImpl::Create(
 
   auto session = std::unique_ptr<EmulatedCameraDeviceSessionHwlImpl>(
       new EmulatedCameraDeviceSessionHwlImpl(std::move(physical_devices),
-                                             torch_state));
+                                             torch_state, source_config));
   if (session == nullptr) {
     ALOGE("%s: Creating EmulatedCameraDeviceSessionHwlImpl failed",
           __FUNCTION__);
@@ -210,7 +213,8 @@ status_t EmulatedCameraDeviceSessionHwlImpl::Initialize(
 status_t EmulatedCameraDeviceSessionHwlImpl::InitializeRequestProcessor() {
   sp<EmulatedSensor> emulated_sensor = new EmulatedSensor();
   auto logical_chars = std::make_unique<LogicalCharacteristics>(logical_chars_);
-  auto ret = emulated_sensor->StartUp(camera_id_, std::move(logical_chars));
+  auto ret = emulated_sensor->StartUp(camera_id_, std::move(logical_chars),
+                                      source_config_);
   if (ret != OK) {
     ALOGE("%s: Failed on sensor start up %s (%d)", __FUNCTION__, strerror(-ret),
           ret);
@@ -287,6 +291,17 @@ status_t EmulatedCameraDeviceSessionHwlImpl::ConfigurePipeline(
   emulated_pipeline.streams.reserve(request_config.streams.size());
   for (const auto& stream : request_config.streams) {
     bool is_input = stream.stream_type == google_camera_hal::StreamType::kInput;
+    android_dataspace data_space =
+        (stream.dynamic_profile ==
+         ANDROID_REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES_MAP_HLG10) &&
+                (stream.format == HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED)
+            ? static_cast<android_dataspace_t>(Dataspace::BT2020_ITU_HLG)
+            : stream.data_space;
+
+    std::vector<google_camera_hal::GrallocExtendableType> extras{{
+        .name = "android.hardware.graphics.common.Dataspace",
+        .value = (int64_t)data_space,
+    }};
     emulated_pipeline.streams.emplace(
         stream.id,
         EmulatedStream(
@@ -301,23 +316,19 @@ status_t EmulatedCameraDeviceSessionHwlImpl::ConfigurePipeline(
                                                GRALLOC_USAGE_HW_CAMERA_READ,
               .consumer_usage = 0,
               .max_buffers = max_pipeline_depth_,
-              .override_data_space =
-                  (stream.dynamic_profile ==
-                   ANDROID_REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES_MAP_HLG10) &&
-                          (stream.format ==
-                           HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED)
-                      ? static_cast<android_dataspace_t>(
-                            Dataspace::BT2020_ITU_HLG)
-                      : stream.data_space,
+              .override_data_space = data_space,
               .is_physical_camera_stream = stream.is_physical_camera_stream,
-              .physical_camera_id = stream.physical_camera_id},
+              .physical_camera_id = stream.physical_camera_id,
+              .additional_options = std::move(extras)},
              .width = stream.width,
              .height = stream.height,
              .buffer_size = stream.buffer_size,
              .is_input = is_input,
              .group_id = stream.group_id,
              .use_case = stream.use_case,
-             .color_space = stream.color_space}));
+             .color_space = stream.color_space,
+             .dynamic_profile = stream.dynamic_profile,
+             .group_concurrency_enabled = stream.group_streams_concurrent}));
 
     if (stream.group_id != -1 && stream.is_physical_camera_stream) {
       // TODO: For quad bayer camera, the logical camera id should be used if
@@ -439,25 +450,20 @@ status_t EmulatedCameraDeviceSessionHwlImpl::CheckOutputFormatsForInput(
   return OK;
 }
 
-status_t EmulatedCameraDeviceSessionHwlImpl::SubmitRequests(
-    uint32_t frame_number, std::vector<HwlPipelineRequest>& requests) {
-  ATRACE_CALL();
-  std::lock_guard<std::mutex> lock(api_mutex_);
-
+status_t EmulatedCameraDeviceSessionHwlImpl::SubmitRequestLocked(
+    HwlPipelineRequest request) {
   // Check whether reprocess request has valid/supported outputs.
-  for (const auto& request : requests) {
-    if (!request.input_buffers.empty()) {
-      for (const auto& input_buffer : request.input_buffers) {
-        const auto& streams = pipelines_[request.pipeline_id].streams;
-        auto input_stream = streams.at(input_buffer.stream_id);
-        if ((CheckOutputFormatsForInput(request, streams,
-                                        stream_configuration_map_,
-                                        input_stream.override_format) != OK) &&
-            (CheckOutputFormatsForInput(
-                 request, streams, stream_configuration_map_max_resolution_,
-                 input_stream.override_format) != OK)) {
-          return BAD_VALUE;
-        }
+  if (!request.input_buffers.empty()) {
+    for (const auto& input_buffer : request.input_buffers) {
+      const auto& streams = pipelines_[request.pipeline_id].streams;
+      auto input_stream = streams.at(input_buffer.stream_id);
+      if ((CheckOutputFormatsForInput(request, streams,
+                                      stream_configuration_map_,
+                                      input_stream.override_format) != OK) &&
+          (CheckOutputFormatsForInput(request, streams,
+                                      stream_configuration_map_max_resolution_,
+                                      input_stream.override_format) != OK)) {
+        return BAD_VALUE;
       }
     }
   }
@@ -468,9 +474,31 @@ status_t EmulatedCameraDeviceSessionHwlImpl::SubmitRequests(
     return INVALID_OPERATION;
   }
 
-  return request_processor_->ProcessPipelineRequests(
-      frame_number, requests, pipelines_, dynamic_stream_id_map_,
-      has_raw_stream_);
+  return request_processor_->ProcessPipelineRequest(
+      request, pipelines_, dynamic_stream_id_map_, has_raw_stream_);
+}
+
+status_t EmulatedCameraDeviceSessionHwlImpl::SubmitRequest(
+    HwlPipelineRequest request) {
+  ATRACE_CALL();
+  std::lock_guard<std::mutex> lock(api_mutex_);
+
+  return SubmitRequestLocked(std::move(request));
+}
+
+status_t EmulatedCameraDeviceSessionHwlImpl::SubmitBatchRequest(
+    std::vector<HwlPipelineRequest> requests) {
+  ATRACE_CALL();
+  std::lock_guard<std::mutex> lock(api_mutex_);
+
+  for (HwlPipelineRequest& request : requests) {
+    status_t ret = SubmitRequestLocked(std::move(request));
+    if (ret != OK) {
+      return ret;
+    }
+  }
+
+  return OK;
 }
 
 status_t EmulatedCameraDeviceSessionHwlImpl::Flush() {

@@ -16,35 +16,17 @@ package {
     default_applicable_licenses: ["Android-Apache-2.0"],
 }
 
-apex_key {
-    name: "com.google.emulated.camera.provider.hal.key",
-    public_key: "com.google.emulated.camera.provider.hal.avbpubkey",
-    private_key: "com.google.emulated.camera.provider.hal.pem",
-}
-
-android_app_certificate {
-    name: "com.google.emulated.camera.provider.hal.certificate",
-    certificate: "com.google.emulated.camera.provider.hal",
-}
-
 prebuilt_etc {
     name: "com.google.emulated.camera.provider.hal.rc",
     src: "com.google.emulated.camera.provider.hal.rc",
     installable: false,
 }
 
-prebuilt_etc {
-    name: "com.google.emulated.camera.provider.hal.xml",
-    src: ":android.hardware.camera.provider@2.7-service-google.xml",
-    sub_dir: "vintf",
-    installable: false,
-}
-
 apex_defaults {
     name: "com.google.emulated.camera.provider.hal.defaults",
     manifest: "apex_manifest.json",
-    key: "com.google.emulated.camera.provider.hal.key",
-    certificate: ":com.google.emulated.camera.provider.hal.certificate",
+    key: "com.android.hardware.key",
+    certificate: ":com.android.hardware.certificate",
     file_contexts: "file_contexts",
     updatable: false,
     // Install the apex in /vendor/apex
@@ -60,17 +42,28 @@ apex_defaults {
     ],
     prebuilts: [
         "com.google.emulated.camera.provider.hal.rc",
-        "com.google.emulated.camera.provider.hal.xml", // vintf fragment
-        "android.hardware.camera.concurrent.prebuilt.xml",
-        "android.hardware.camera.flash-autofocus.prebuilt.xml",
-        "android.hardware.camera.front.prebuilt.xml",
-        "android.hardware.camera.full.prebuilt.xml",
-        "android.hardware.camera.raw.prebuilt.xml",
-        "emu_camera_back.json",
-        "emu_camera_depth.json",
-        "emu_camera_front.json",
-        "emu_camera_external.json",
-    ],
+    ] + select(soong_config_variable("emulated_camera", "use_emulated_camera2_hal_auto"), {
+        true: [
+            "emu_camera_automotive_main.json",
+            "emu_camera_automotive_front.json",
+            "emu_camera_automotive_rear.json",
+            "emu_camera_automotive_left.json",
+            "emu_camera_automotive_right.json",
+            "com.google.emulated.camera.provider.hal.video.mp4",
+        ],
+        default: [
+            "emu_camera_main.json",
+            "emu_camera_back.json",
+            "emu_camera_depth.json",
+            "emu_camera_front.json",
+            "emu_camera_external.json",
+            "android.hardware.camera.concurrent.prebuilt.xml",
+            "android.hardware.camera.flash-autofocus.prebuilt.xml",
+            "android.hardware.camera.front.prebuilt.xml",
+            "android.hardware.camera.full.prebuilt.xml",
+            "android.hardware.camera.raw.prebuilt.xml",
+        ],
+    }),
 }
 
 apex {

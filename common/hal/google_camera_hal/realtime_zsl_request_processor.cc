@@ -191,21 +191,21 @@ status_t RealtimeZslRequestProcessor::ConfigureStreams(
 
   // For YUV ZSL, we will use the JPEG size for ZSL buffer size. We already
   // checked the size is supported in capture session.
-  for (const auto& stream : stream_config.streams) {
-    if (utils::IsSoftwareDenoiseEligibleSnapshotStream(stream)) {
-      if (SelectWidthAndHeight(stream.width, stream.height,
-                               *device_session_hwl_, active_array_width_,
-                               active_array_height_) != OK) {
-        ALOGE("%s: failed to select ZSL YUV buffer width and height",
-              __FUNCTION__);
-        return BAD_VALUE;
-      }
-      ALOGI("%s, Snapshot size is (%d x %d), selected size is (%d x %d)",
-            __FUNCTION__, stream.width, stream.height, active_array_width_,
-            active_array_height_);
-      break;
-    }
+  const Stream* snapshot_stream = utils::FindZslSnapshotStream(stream_config);
+  if (snapshot_stream == nullptr) {
+    ALOGE("%s: No eligible snapshot stream found.", __FUNCTION__);
+    return BAD_VALUE;
   }
+
+  if (SelectWidthAndHeight(snapshot_stream->width, snapshot_stream->height,
+                           *device_session_hwl_, active_array_width_,
+                           active_array_height_) != OK) {
+    ALOGE("%s: failed to select ZSL buffer width and height", __FUNCTION__);
+    return BAD_VALUE;
+  }
+  ALOGI("%s, Snapshot size is (%d x %d), selected size is (%d x %d)",
+        __FUNCTION__, snapshot_stream->width, snapshot_stream->height,
+        active_array_width_, active_array_height_);
 
   // Register internal stream
   Stream stream_to_add;
@@ -322,9 +322,8 @@ status_t RealtimeZslRequestProcessor::ProcessRequest(
     block_request.output_buffers.push_back(buffer);
   }
 
-  std::vector<ProcessBlockRequest> block_requests(1);
-  block_requests[0].request = std::move(block_request);
-  return process_block_->ProcessRequests(block_requests, request);
+  return process_block_->ProcessRequest(
+      ProcessBlockRequest{.request = std::move(block_request)}, request);
 }
 
 status_t RealtimeZslRequestProcessor::Flush() {

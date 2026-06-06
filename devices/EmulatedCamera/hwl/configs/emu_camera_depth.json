@@ -90,6 +90,9 @@
  "android.info.supportedHardwareLevel": [
   "LIMITED"
  ],
+ "android.info.deviceType": [
+  "VIRTUAL"
+ ],
  "android.jpeg.maxSize": [
   "29942792"
  ],
@@ -241,6 +244,7 @@
   "1245188",
   "1245189",
   "1376256",
+  "1376262",
   "1507329",
   "1572865",
   "1638404",
@@ -308,7 +312,8 @@
   "1245185",
   "1245186",
   "65541",
-  "65549"
+  "65549",
+  "1376262"
  ],
  "android.request.maxNumInputStreams": [
   "0"

@@ -17,10 +17,14 @@
 // #define LOG_NDEBUG 0
 #define LOG_TAG "GCH_PendingRequestsTracker"
 #define ATRACE_TAG ATRACE_TAG_CAMERA
+
 #include "pending_requests_tracker.h"
 
 #include <log/log.h>
+#include <utils/Errors.h>
 #include <utils/Trace.h>
+
+#include <sstream>
 
 namespace android {
 namespace google_camera_hal {
@@ -365,34 +369,76 @@ void PendingRequestsTracker::TrackBufferAcquisitionFailure(int32_t stream_id,
   stream_acquired_buffers_[overridden_stream_id] -= num_buffers;
 }
 
-void PendingRequestsTracker::DumpStatus() {
-  std::string pending_requests_string = "{";
+std::string PendingRequestsTracker::GenerateDumpString() const {
+  auto append_grouped_streams = [this](int32_t stream_id,
+                                       std::ostringstream& ss) {
+    bool is_first_stream = true;
+    for (const auto& [id_in_group, group_stream_id] : grouped_stream_id_map_) {
+      if (group_stream_id == stream_id && id_in_group != stream_id) {
+        if (is_first_stream) {
+          ss << "(groups: ";
+          is_first_stream = false;
+        } else {
+          ss << ",";
+        }
+        ss << id_in_group;
+      }
+    }
+    if (!is_first_stream) {
+      ss << ")";
+    }
+  };
+
+  std::ostringstream dump_ss;
+  dump_ss << "Buffers (including placeholder) pending return from HWL: {";
   {
     std::lock_guard<std::mutex> lock(pending_requests_mutex_);
     for (auto& [stream_id, num_pending_buffers] : stream_pending_buffers_) {
-      pending_requests_string += "{" + std::to_string(stream_id) + ": " +
-                                 std::to_string(num_pending_buffers) + "},";
+      dump_ss << "{" << stream_id;
+      append_grouped_streams(stream_id, dump_ss);
+      dump_ss << ": " << num_pending_buffers << "},";
     }
   }
-  pending_requests_string += "}";
-
-  std::string pending_acquisition_string = "{";
+  dump_ss << "}. Buffers proactively acquired from the framework: {";
   {
     std::lock_guard<std::mutex> lock(pending_acquisition_mutex_);
     for (auto& [stream_id, num_acquired_buffers] : stream_acquired_buffers_) {
-      pending_acquisition_string += "{" + std::to_string(stream_id) + ": " +
-                                    std::to_string(num_acquired_buffers) + "},";
+      dump_ss << "{" << stream_id;
+      append_grouped_streams(stream_id, dump_ss);
+      dump_ss << ": " << num_acquired_buffers << "},";
     }
   }
-  pending_acquisition_string += "}";
+  dump_ss << "}.";
 
-  ALOGI(
-      "%s: Buffers (including placeholder) pending return from HWL: %s. "
-      "Buffers "
-      "proactively acquired from the framework: %s.",
-      __FUNCTION__, pending_requests_string.c_str(),
-      pending_acquisition_string.c_str());
+  return dump_ss.str();
 }
 
+void PendingRequestsTracker::DumpStatus() {
+  ALOGI("%s: %s", __FUNCTION__, GenerateDumpString().c_str());
+}
+status_t PendingRequestsTracker::OverridePendingRequestStream(
+    int32_t frame_number,
+    const std::vector<StreamGroupState>& stream_group_state) {
+  std::lock_guard<std::mutex> lock(pending_requests_mutex_);
+  std::vector<int32_t> group_ids;
+  for (const StreamGroupState& group_state : stream_group_state) {
+    if (group_state.group_id != -1) {
+      group_ids.push_back(group_state.group_id);
+      // Stream buffer already added for one pending buffer while the request
+      // received. Only need to added additional n-1 pending buffers for each
+      // group in the callback function.
+      if (group_state.activeStreamIds.size() > 1) {
+        stream_pending_buffers_[OverrideStreamIdForGroup(
+            group_state.activeStreamIds[0])] +=
+            group_state.activeStreamIds.size() - 1;
+      }
+    }
+  }
+  if (group_ids.size() == 0) {
+    ALOGE("%s, No valid group in frame: %d", __FUNCTION__, frame_number);
+    return UNKNOWN_ERROR;
+  }
+  return OK;
+}
 }  // namespace google_camera_hal
 }  // namespace android

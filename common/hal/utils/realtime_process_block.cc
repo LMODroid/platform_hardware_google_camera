@@ -19,6 +19,7 @@
 #define ATRACE_TAG ATRACE_TAG_CAMERA
 #include "realtime_process_block.h"
 
+#include <android-base/logging.h>
 #include <log/log.h>
 #include <utils/Trace.h>
 
@@ -80,6 +81,12 @@ RealtimeProcessBlock::RealtimeProcessBlock(
       [this](const std::vector<NotifyMessage>& messages) {
         NotifyHwlPipelineBatchMessage(messages);
       });
+  hwl_pipeline_callback_.notify_override_pending_buffer =
+      NotifyHwlOverridePendingBufferFunc(
+          [this](uint32_t frame_number,
+                 const std::vector<StreamGroupState>& stream_group_state) {
+            NotifyHwlOverridePendingBuffer(frame_number, stream_group_state);
+          });
 }
 
 status_t RealtimeProcessBlock::SetResultProcessor(
@@ -140,15 +147,10 @@ status_t RealtimeProcessBlock::GetConfiguredHalStreams(
   return device_session_hwl_->GetConfiguredHalStream(pipeline_id_, hal_streams);
 }
 
-status_t RealtimeProcessBlock::ProcessRequests(
-    const std::vector<ProcessBlockRequest>& process_block_requests,
+status_t RealtimeProcessBlock::ProcessRequest(
+    ProcessBlockRequest process_block_request,
     const CaptureRequest& remaining_session_request) {
   ATRACE_CALL();
-  if (process_block_requests.size() != 1) {
-    ALOGE("%s: Only a single request is supported but there are %zu",
-          __FUNCTION__, process_block_requests.size());
-    return BAD_VALUE;
-  }
 
   {
     std::lock_guard<std::mutex> lock(result_processor_lock_);
@@ -157,8 +159,8 @@ status_t RealtimeProcessBlock::ProcessRequests(
       return NO_INIT;
     }
 
-    status_t res = result_processor_->AddPendingRequests(
-        process_block_requests, remaining_session_request);
+    status_t res = result_processor_->AddPendingRequest(
+        process_block_request, remaining_session_request);
     if (res != OK) {
       ALOGE("%s: Adding a pending request to result processor failed: %s(%d)",
             __FUNCTION__, strerror(-res), res);
@@ -172,17 +174,46 @@ status_t RealtimeProcessBlock::ProcessRequests(
     return NO_INIT;
   }
 
-  std::vector<HwlPipelineRequest> hwl_requests(1);
-  status_t res = hal_utils::CreateHwlPipelineRequest(
-      &hwl_requests[0], pipeline_id_, process_block_requests[0].request);
-  if (res != OK) {
-    ALOGE("%s: Creating HWL pipeline request failed: %s(%d)", __FUNCTION__,
-          strerror(-res), res);
-    return res;
+  return device_session_hwl_->SubmitRequest(hal_utils::CreateHwlPipelineRequest(
+      pipeline_id_, std::move(process_block_request.request)));
+}
+
+status_t RealtimeProcessBlock::ProcessBatchRequest(
+    std::vector<ProcessBlockRequest> process_block_requests,
+    const std::vector<CaptureRequest>& remaining_session_requests) {
+  ATRACE_CALL();
+
+  CHECK_EQ(process_block_requests.size(), remaining_session_requests.size());
+  std::vector<HwlPipelineRequest> hwl_requests;
+  hwl_requests.reserve(process_block_requests.size());
+  {
+    std::lock_guard<std::mutex> lock(result_processor_lock_);
+    if (result_processor_ == nullptr) {
+      ALOGE("%s: result processor was not set.", __FUNCTION__);
+      return NO_INIT;
+    }
+
+    for (size_t i = 0; i < process_block_requests.size(); ++i) {
+      status_t res = result_processor_->AddPendingRequest(
+          process_block_requests[i], remaining_session_requests[i]);
+      if (res != OK) {
+        ALOGE("%s: Adding a pending request to result processor failed: %s(%d)",
+              __FUNCTION__, strerror(-res), res);
+        return res;
+      }
+
+      hwl_requests.push_back(hal_utils::CreateHwlPipelineRequest(
+          pipeline_id_, std::move(process_block_requests[i].request)));
+    }
   }
 
-  return device_session_hwl_->SubmitRequests(
-      process_block_requests[0].request.frame_number, hwl_requests);
+  std::shared_lock lock(configure_shared_mutex_);
+  if (!is_configured_) {
+    ALOGE("%s: block is not configured.", __FUNCTION__);
+    return NO_INIT;
+  }
+
+  return device_session_hwl_->SubmitBatchRequest(std::move(hwl_requests));
 }
 
 status_t RealtimeProcessBlock::Flush() {
@@ -277,6 +308,13 @@ void RealtimeProcessBlock::NotifyHwlPipelineBatchMessage(
 
   std::lock_guard<std::mutex> lock(result_processor_lock_);
   result_processor_->NotifyBatch(block_messages);
+}
+
+void RealtimeProcessBlock::NotifyHwlOverridePendingBuffer(
+    uint32_t frame_number,
+    const std::vector<StreamGroupState>& stream_group_state) {
+  result_processor_->NotifyOverridePendingBuffer(frame_number,
+                                                 stream_group_state);
 }
 
 }  // namespace google_camera_hal

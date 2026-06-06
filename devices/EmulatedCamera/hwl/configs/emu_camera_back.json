@@ -173,6 +173,9 @@
  "android.info.supportedHardwareLevel": [
   "3"
  ],
+ "android.info.deviceType": [
+  "VIRTUAL"
+ ],
  "android.jpeg.availableThumbnailSizes": [
   "0",
   "0",
@@ -272,7 +275,13 @@
  ],
  "android.request.availableDynamicRangeProfilesMap": [
   "2",
-  "3",
+  "0",
+  "0",
+  "8192",
+  "0",
+  "0",
+  "16384",
+  "0",
   "0"
  ],
  "android.request.availableColorSpaceProfilesMap": [
@@ -380,6 +389,7 @@
   "4",
   "196610",
   "1376256",
+  "1376262",
   "655362",
   "1048578",
   "786438",
@@ -573,7 +583,8 @@
   "524298",
   "524300",
   "524295",
-  "524301"
+  "524301",
+  "1376262"
  ],
  "android.request.availableSessionKeys": [
   "786435",

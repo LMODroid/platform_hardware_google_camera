@@ -184,7 +184,8 @@ status_t SnapshotRequestProcessor::ProcessRequest(const CaptureRequest& request)
   // Get multiple yuv buffer and metadata from internal stream as input
   status_t result = internal_stream_manager_->GetMostRecentStreamBuffer(
       yuv_stream_id_, &(block_request.input_buffers),
-      &(block_request.input_buffer_metadata), /*payload_frames=*/kZslBufferSize);
+      &(block_request.input_buffer_metadata),
+      /*payload_frames=*/kZslBufferSize);
   if (result != OK) {
     ALOGE("%s: frame:%d GetStreamBuffer failed.", __FUNCTION__,
           request.frame_number);
@@ -192,16 +193,18 @@ status_t SnapshotRequestProcessor::ProcessRequest(const CaptureRequest& request)
     return UNKNOWN_ERROR;
   }
 
-  // TODO(mhtan): may need to remove some metadata here.
-  std::vector<ProcessBlockRequest> block_requests(1);
-  block_requests[0].request = std::move(block_request);
+  ProcessBlockRequest process_block_request{.request = std::move(block_request)};
   ALOGD("%s: frame number %u is a snapshot request.", __FUNCTION__,
         request.frame_number);
 
-  result = process_block_->ProcessRequests(block_requests, request);
+  // Copies the output buffers from the block request before moving it.
+  std::vector<StreamBuffer> output_buffers =
+      process_block_request.request.output_buffers;
+
+  result =
+      process_block_->ProcessRequest(std::move(process_block_request), request);
   if (result != OK) {
-    session_callback_.return_stream_buffers(
-        block_requests[0].request.output_buffers);
+    session_callback_.return_stream_buffers(output_buffers);
   }
 
   return result;

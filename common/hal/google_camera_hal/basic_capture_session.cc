@@ -50,6 +50,7 @@ std::unique_ptr<CaptureSession> BasicCaptureSession::Create(
     ProcessBatchCaptureResultFunc process_batch_capture_result,
     NotifyFunc notify, NotifyBatchFunc notify_batch,
     HwlSessionCallback /*session_callback*/,
+    NotifyOverridePendingBufferFunc notify_override_pending_buffer,
     std::vector<HalStream>* hal_configured_streams,
     CameraBufferAllocatorHwl* /*camera_allocator_hwl*/) {
   ATRACE_CALL();
@@ -62,7 +63,8 @@ std::unique_ptr<CaptureSession> BasicCaptureSession::Create(
   status_t res = session->Initialize(
       device_session_hwl, stream_config, std::move(process_capture_result),
       std::move(process_batch_capture_result), std::move(notify),
-      std::move(notify_batch), hal_configured_streams);
+      std::move(notify_batch), std::move(notify_override_pending_buffer),
+      hal_configured_streams);
   if (res != OK) {
     ALOGE("%s: Initializing BasicCaptureSession failed: %s (%d).", __FUNCTION__,
           strerror(-res), res);
@@ -193,6 +195,7 @@ status_t BasicCaptureSession::Initialize(
     ProcessCaptureResultFunc process_capture_result,
     ProcessBatchCaptureResultFunc process_batch_capture_result,
     NotifyFunc notify, NotifyBatchFunc notify_batch,
+    NotifyOverridePendingBufferFunc notify_override_pending_buffer,
     std::vector<HalStream>* hal_configured_streams) {
   ATRACE_CALL();
   if (!IsStreamConfigurationSupported(device_session_hwl, stream_config)) {
@@ -228,7 +231,8 @@ status_t BasicCaptureSession::Initialize(
   result_dispatcher_ = ResultDispatcher::Create(
       partial_result_count, std::move(process_capture_result),
       std::move(process_batch_capture_result), std::move(notify),
-      std::move(notify_batch), stream_config, result_dispatcher_name);
+      std::move(notify_batch), std::move(notify_override_pending_buffer),
+      stream_config, result_dispatcher_name);
   if (result_dispatcher_ == nullptr) {
     ALOGE("Creating ResultDispatcher failed");
     return UNKNOWN_ERROR;
@@ -252,9 +256,14 @@ status_t BasicCaptureSession::Initialize(
   auto notify_batch_cb = [this](const std::vector<NotifyMessage>& messages) {
     NotifyBatch(messages);
   };
-  result_processor->SetResultCallback(process_capture_result_cb, notify_cb,
-                                      process_batch_capture_result_cb,
-                                      notify_batch_cb);
+  auto notify_override_pending_buffer_cb =
+      [this](uint32_t frame_number,
+             const std::vector<StreamGroupState>& stream_group_state) {
+        NotifyOverridePendingBuffer(frame_number, stream_group_state);
+      };
+  result_processor->SetResultCallback(
+      process_capture_result_cb, notify_cb, process_batch_capture_result_cb,
+      notify_batch_cb, notify_override_pending_buffer_cb);
 
   // Create process block.
   auto process_block = RealtimeProcessBlock::Create(device_session_hwl_);
@@ -302,6 +311,15 @@ status_t BasicCaptureSession::ProcessRequest(const CaptureRequest& request) {
   return request_processor_->ProcessRequest(request);
 }
 
+status_t BasicCaptureSession::ProcessBatchRequest(
+    const std::vector<CaptureRequest>& requests) {
+  ATRACE_CALL();
+  for (const CaptureRequest& request : requests) {
+    result_dispatcher_->AddPendingRequest(request);
+  }
+  return request_processor_->ProcessBatchRequest(requests);
+}
+
 status_t BasicCaptureSession::Flush() {
   ATRACE_CALL();
   return request_processor_->Flush();
@@ -321,10 +339,10 @@ void BasicCaptureSession::ProcessCaptureResult(
 }
 
 void BasicCaptureSession::Notify(const NotifyMessage& message) {
-  if (message.type == MessageType::kShutter) {
-    result_dispatcher_->AddShutter(message.message.shutter);
+  if (std::holds_alternative<ShutterMessage>(message)) {
+    result_dispatcher_->AddShutter(std::get<ShutterMessage>(message));
   } else {
-    result_dispatcher_->AddError(message.message.error);
+    result_dispatcher_->AddError(std::get<ErrorMessage>(message));
   }
 }
 
@@ -337,13 +355,20 @@ void BasicCaptureSession::NotifyBatch(const std::vector<NotifyMessage>& messages
   std::vector<ShutterMessage> shutter_messages;
   shutter_messages.reserve(messages.size());
   for (const NotifyMessage& message : messages) {
-    if (message.type == MessageType::kShutter) {
-      shutter_messages.push_back(message.message.shutter);
+    if (std::holds_alternative<ShutterMessage>(message)) {
+      shutter_messages.push_back(std::get<ShutterMessage>(message));
     } else {
-      result_dispatcher_->AddError(message.message.error);
+      result_dispatcher_->AddError(std::get<ErrorMessage>(message));
     }
   }
   result_dispatcher_->AddBatchShutter(shutter_messages);
+}
+
+void BasicCaptureSession::NotifyOverridePendingBuffer(
+    uint32_t frame_number,
+    const std::vector<StreamGroupState>& stream_group_state) {
+  result_dispatcher_->NotifyOverridePendingBuffer(frame_number,
+                                                  stream_group_state);
 }
 
 }  // namespace google_camera_hal

@@ -23,6 +23,7 @@
 #include <functional>
 #include <string>
 #include <unordered_map>
+#include <variant>
 #include <vector>
 
 #include "hal_camera_metadata.h"
@@ -139,6 +140,7 @@ struct Stream {
   StreamUseCase use_case = ANDROID_SCALER_AVAILABLE_STREAM_USE_CASES_DEFAULT;
   ColorSpaceProfile color_space =
       ANDROID_REQUEST_AVAILABLE_COLOR_SPACE_PROFILES_MAP_UNSPECIFIED;
+  bool group_streams_concurrent = false;
 };
 
 // See the definition of
@@ -165,7 +167,14 @@ struct CameraIdAndStreamConfiguration {
 };
 
 // See the definition of
-// ::android::hardware::camera::device::V3_4::HalStream
+// ::android::hardware::graphics::common::ExtendableType
+struct GrallocExtendableType {
+  std::string name;
+  int64_t value = 0;
+};
+
+// See the definition of
+// ::android::hardware::camera::device::HalStream
 struct HalStream {
   int32_t id = -1;
   android_pixel_format_t override_format = HAL_PIXEL_FORMAT_RGBA_8888;
@@ -176,6 +185,8 @@ struct HalStream {
   bool is_physical_camera_stream = false;
   uint32_t physical_camera_id = 0;
   bool is_hal_buffer_managed = false;
+  std::vector<GrallocExtendableType> additional_options;
+  bool group_concurrency_enabled = false;
 };
 
 // Corresponds to the definition of ConfigureStreamsRet
@@ -238,8 +249,31 @@ struct CaptureRequest {
   std::unordered_map<uint32_t, std::unique_ptr<HalCameraMetadata>>
       physical_camera_settings;
 
-  uint32_t input_width;
-  uint32_t input_height;
+  uint32_t input_width = 0;
+  uint32_t input_height = 0;
+
+  CaptureRequest Clone() const {
+    CaptureRequest request;
+    request.frame_number = frame_number;
+    if (settings != nullptr) {
+      request.settings = HalCameraMetadata::Clone(settings.get());
+    }
+    request.input_buffers = input_buffers;
+    request.input_buffer_metadata.reserve(input_buffer_metadata.size());
+    for (const auto& metadata : input_buffer_metadata) {
+      request.input_buffer_metadata.push_back(
+          HalCameraMetadata::Clone(metadata.get()));
+    }
+    request.output_buffers = output_buffers;
+    request.physical_camera_settings.reserve(physical_camera_settings.size());
+    for (const auto& [camera_id, metadata] : physical_camera_settings) {
+      request.physical_camera_settings[camera_id] =
+          HalCameraMetadata::Clone(metadata.get());
+    }
+    request.input_width = input_width;
+    request.input_height = input_height;
+    return request;
+  }
 };
 
 // See the definition of
@@ -261,13 +295,6 @@ typedef std::array<std::unique_ptr<HalCameraMetadata>, kTemplateCount>
     DefaultRequestsType;
 
 // See the definition of
-// ::android::hardware::camera::device::V3_2::MsgType
-enum class MessageType : uint32_t {
-  kError = 1,
-  kShutter = 2,
-};
-
-// See the definition of
 // ::android::hardware::camera::device::V3_2::ErrorCode
 enum class ErrorCode : uint32_t {
   kErrorDevice = 1,
@@ -285,23 +312,24 @@ struct ErrorMessage {
 };
 
 // See the definition of
+// android::hardware::camera::device::StreamGroupState
+struct StreamGroupState {
+  int32_t group_id = -1;
+  std::vector<int32_t> activeStreamIds;
+};
+
+// See the definition of
 // ::android::hardware::camera::device::V3_8::ShutterMsg
 struct ShutterMessage {
   uint32_t frame_number = 0;
   uint64_t timestamp_ns = 0;
   uint64_t readout_timestamp_ns = 0;
+  std::vector<StreamGroupState> stream_group_state;
 };
 
 // See the definition of
-// ::android::hardware::camera::device::V3_8::NotifyMsg
-struct NotifyMessage {
-  MessageType type = MessageType::kError;
-
-  union Message {
-    ErrorMessage error;
-    ShutterMessage shutter;
-  } message;
-};
+// ::android::hardware::camera::device::NotifyMsg
+using NotifyMessage = std::variant<ErrorMessage, ShutterMessage>;
 
 // See the definition of
 // ::android::hardware::camera::device::V3_4::PhysicalCameraMetadata
@@ -425,6 +453,16 @@ using NotifyFunc = std::function<void(const NotifyMessage& /*message*/)>;
 // Callback function invoked to notify a batched message.
 using NotifyBatchFunc =
     std::function<void(const std::vector<NotifyMessage>& /*messages*/)>;
+
+// Callback function invoked to notify overriding of pending buffers.
+using NotifyOverridePendingBufferFunc =
+    std::function<void(uint32_t frame_number,
+                       const std::vector<StreamGroupState>& stream_group_state)>;
+
+// Callback to updatet pending buffer.
+using NotifyOverridePendingBufferFunc = std::function<void(
+    uint32_t /*frame_number*/,
+    const std::vector<StreamGroupState>& /*stream_group_state*/)>;
 
 // HAL buffer allocation descriptor
 struct HalBufferDescriptor {

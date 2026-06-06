@@ -63,6 +63,7 @@ class BasicCaptureSession : public CaptureSession {
       ProcessBatchCaptureResultFunc process_batch_capture_result,
       NotifyFunc notify, NotifyBatchFunc notify_batch,
       HwlSessionCallback session_callback,
+      NotifyOverridePendingBufferFunc notify_override_pending_buffer,
       std::vector<HalStream>* hal_configured_streams,
       CameraBufferAllocatorHwl* camera_allocator_hwl = nullptr);
 
@@ -70,6 +71,9 @@ class BasicCaptureSession : public CaptureSession {
 
   // Override functions in CaptureSession start.
   status_t ProcessRequest(const CaptureRequest& request) override;
+
+  status_t ProcessBatchRequest(
+      const std::vector<CaptureRequest>& requests) override;
 
   status_t Flush() override;
   // Override functions in CaptureSession end.
@@ -81,12 +85,14 @@ class BasicCaptureSession : public CaptureSession {
   BasicCaptureSession() = default;
 
  private:
-  status_t Initialize(CameraDeviceSessionHwl* device_session_hwl,
-                      const StreamConfiguration& stream_config,
-                      ProcessCaptureResultFunc process_capture_result,
-                      ProcessBatchCaptureResultFunc process_batch_capture_result,
-                      NotifyFunc notify, NotifyBatchFunc notify_batch,
-                      std::vector<HalStream>* hal_configured_streams);
+  status_t Initialize(
+      CameraDeviceSessionHwl* device_session_hwl,
+      const StreamConfiguration& stream_config,
+      ProcessCaptureResultFunc process_capture_result,
+      ProcessBatchCaptureResultFunc process_batch_capture_result,
+      NotifyFunc notify, NotifyBatchFunc notify_batch,
+      NotifyOverridePendingBufferFunc notify_override_pending_buffer,
+      std::vector<HalStream>* hal_configured_streams);
 
   // Configure streams for request processor and process block.
   status_t ConfigureStreams(const StreamConfiguration& stream_config,
@@ -107,6 +113,9 @@ class BasicCaptureSession : public CaptureSession {
   void ProcessBatchCaptureResult(
       std::vector<std::unique_ptr<CaptureResult>> results);
   void NotifyBatch(const std::vector<NotifyMessage>& messages);
+  void NotifyOverridePendingBuffer(
+      uint32_t frame_number,
+      const std::vector<StreamGroupState>& stream_group_state);
 
   std::unique_ptr<RequestProcessor> request_processor_;
 

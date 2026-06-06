@@ -39,12 +39,14 @@ std::unique_ptr<ResultDispatcher> ResultDispatcher::Create(
     ProcessCaptureResultFunc process_capture_result,
     ProcessBatchCaptureResultFunc process_batch_capture_result,
     NotifyFunc notify, NotifyBatchFunc notify_batch,
+    NotifyOverridePendingBufferFunc notify_override_pending_buffer,
     const StreamConfiguration& stream_config, std::string_view name) {
   ATRACE_CALL();
   auto dispatcher = std::make_unique<ResultDispatcher>(
       partial_result_count, std::move(process_capture_result),
       std::move(process_batch_capture_result), std::move(notify),
-      std::move(notify_batch), stream_config, name);
+      std::move(notify_batch), std::move(notify_override_pending_buffer),
+      stream_config, name);
   if (dispatcher == nullptr) {
     ALOGE("[%s] %s: Creating ResultDispatcher failed.",
           std::string(name).c_str(), __FUNCTION__);
@@ -59,13 +61,15 @@ ResultDispatcher::ResultDispatcher(
     ProcessCaptureResultFunc process_capture_result,
     ProcessBatchCaptureResultFunc process_batch_capture_result,
     NotifyFunc notify, NotifyBatchFunc notify_batch,
+    NotifyOverridePendingBufferFunc notify_override_pending_buffer,
     const StreamConfiguration& stream_config, std::string_view name)
     : kPartialResultCount(partial_result_count),
       name_(name),
       process_capture_result_(std::move(process_capture_result)),
       process_batch_capture_result_(std::move(process_batch_capture_result)),
       notify_(std::move(notify)),
-      notify_batch_(std::move(notify_batch)) {
+      notify_batch_(std::move(notify_batch)),
+      notify_override_pending_buffer_(std::move(notify_override_pending_buffer)) {
   ATRACE_CALL();
   pending_shutters_ = DispatchQueue<PendingShutter>(name_, "shutter");
   pending_early_metadata_ =
@@ -173,6 +177,61 @@ status_t ResultDispatcher::AddPendingRequestLocked(
   return OK;
 }
 
+status_t ResultDispatcher::NotifyOverridePendingBuffer(
+    uint32_t frame_number,
+    const std::vector<StreamGroupState>& stream_group_state) {
+  status_t res = OverridePendingBufferLocked(frame_number, stream_group_state);
+  if (res != OK) {
+    ALOGE("[%s] %s: Overwriting a pending request failed: %s(%d).",
+          name_.c_str(), __FUNCTION__, strerror(-res), res);
+    return res;
+  }
+  return OK;
+}
+
+// Overrides the pending buffer tracking for a specific frame.
+// It performs the following actions:
+// 1.  Calls the `notify_override_pending_buffer_` callback to update the
+// pending requests in the camera_device_session.
+// 2.  Iterates through the provided `stream_group_state`:
+//     a.  Removes any existing pending buffers associated with the `group_id`
+//         from `stream_pending_buffers_map_` for the given `frame_number`.
+//     b.  For each `activeStreamIds` within the `group_id`, it adds a new
+//         pending buffer entry to `stream_pending_buffers_map_` using a
+//         `StreamKey` representing the individual stream ID, effectively
+//         replacing the group-based pending buffer with individual stream
+//         pending buffers.
+status_t ResultDispatcher::OverridePendingBufferLocked(
+    uint32_t frame_number,
+    const std::vector<StreamGroupState>& stream_group_state) {
+  if (notify_override_pending_buffer_ == nullptr) {
+    ALOGE("%s: notify_overwrite_pending_buffer_ == nullptr", __FUNCTION__);
+    return BAD_VALUE;
+  } else {
+    notify_override_pending_buffer_(frame_number, stream_group_state);
+  }
+  {
+    std::lock_guard<std::mutex> lock(result_lock_);
+    // Remove the current pending buffer added from the request with group ID.
+    for (const StreamGroupState& group_state : stream_group_state) {
+      for (const auto& [stream_key, pending_buffer_queue] :
+           stream_pending_buffers_map_) {
+        if (group_stream_map_.contains(stream_key.first) &&
+            stream_pending_buffers_map_.contains(stream_key)) {
+          stream_pending_buffers_map_[stream_key].RemoveRequest(frame_number);
+        }
+      }
+      for (const int32_t& stream_id : group_state.activeStreamIds) {
+        StreamKey stream_key =
+            CreateStreamKey(stream_id, /*concurrent_group=*/true);
+        stream_pending_buffers_map_[stream_key].AddRequest(
+            frame_number, RequestType::kNormal);
+      }
+    }
+  }
+  return OK;
+}
+
 status_t ResultDispatcher::AddPendingBufferLocked(uint32_t frame_number,
                                                   const StreamBuffer& buffer,
                                                   RequestType request_type) {
@@ -263,13 +322,14 @@ status_t ResultDispatcher::AddBatchResult(
   return last_error.value_or(OK);
 }
 
-status_t ResultDispatcher::AddShutterLocked(uint32_t frame_number,
-                                            int64_t timestamp_ns,
-                                            int64_t readout_timestamp_ns) {
+status_t ResultDispatcher::AddShutterLocked(
+    uint32_t frame_number, int64_t timestamp_ns, int64_t readout_timestamp_ns,
+    const std::vector<StreamGroupState>& stream_group_state) {
   status_t res = pending_shutters_.AddResult(
       frame_number, PendingShutter{
                         .timestamp_ns = timestamp_ns,
                         .readout_timestamp_ns = readout_timestamp_ns,
+                        .stream_group_state = stream_group_state,
                         .ready = true,
                     });
   if (res != OK) {
@@ -286,9 +346,9 @@ status_t ResultDispatcher::AddShutter(const ShutterMessage& shutter) {
 
   {
     std::lock_guard lock(result_lock_);
-    if (status_t ret =
-            AddShutterLocked(shutter.frame_number, shutter.timestamp_ns,
-                             shutter.readout_timestamp_ns);
+    if (status_t ret = AddShutterLocked(
+            shutter.frame_number, shutter.timestamp_ns,
+            shutter.readout_timestamp_ns, shutter.stream_group_state);
         ret != OK) {
       return ret;
     }
@@ -306,9 +366,9 @@ status_t ResultDispatcher::AddBatchShutter(
   {
     std::lock_guard lock(result_lock_);
     for (const ShutterMessage& shutter : shutters) {
-      if (status_t ret =
-              AddShutterLocked(shutter.frame_number, shutter.timestamp_ns,
-                               shutter.readout_timestamp_ns);
+      if (status_t ret = AddShutterLocked(
+              shutter.frame_number, shutter.timestamp_ns,
+              shutter.readout_timestamp_ns, shutter.stream_group_state);
           ret != OK) {
         return ret;
       }
@@ -339,7 +399,7 @@ status_t ResultDispatcher::AddError(const ErrorMessage& error) {
     pending_final_metadata_.RemoveRequest(frame_number);
   }
 
-  NotifyMessage message = {.type = MessageType::kError, .message.error = error};
+  NotifyMessage message = error;
   ALOGV("[%s] %s: Notify error %u for frame %u stream %d", name_.c_str(),
         __FUNCTION__, error.error_code, frame_number, error.error_stream_id);
   notify_(message);
@@ -396,7 +456,8 @@ status_t ResultDispatcher::AddBuffer(uint32_t frame_number, StreamBuffer buffer,
   ATRACE_CALL();
   std::lock_guard<std::mutex> lock(result_lock_);
 
-  StreamKey stream_key = CreateStreamKey(buffer.stream_id);
+  StreamKey stream_key =
+      CreateStreamKey(buffer.stream_id, group_concurrency_enabled_);
   auto pending_buffers_it = stream_pending_buffers_map_.find(stream_key);
   if (pending_buffers_it == stream_pending_buffers_map_.end()) {
     ALOGE("[%s] %s: Cannot find the pending buffer for stream %s",
@@ -460,15 +521,22 @@ void ResultDispatcher::InitializeGroupStreamIdsMap(
     const StreamConfiguration& stream_config) {
   std::lock_guard<std::mutex> lock(result_lock_);
   for (const auto& stream : stream_config.streams) {
+    if (!group_concurrency_enabled_) {
+      group_concurrency_enabled_ = stream.group_streams_concurrent;
+    }
     if (stream.group_id != -1) {
       group_stream_map_[stream.id] = stream.group_id;
     }
   }
+  ALOGI("%s , Group Stream enable: %d", __FUNCTION__,
+        group_concurrency_enabled_);
 }
 
 ResultDispatcher::StreamKey ResultDispatcher::CreateStreamKey(
-    int32_t stream_id) const {
-  if (group_stream_map_.count(stream_id) == 0) {
+    int32_t stream_id, bool concurrent_group) const {
+  // TODO: b/475728751 - Redesign the StreamKeyType to have an individual stream
+  // Key for the concurrent MRIR.
+  if (group_stream_map_.count(stream_id) == 0 || concurrent_group) {
     return StreamKey(stream_id, StreamKeyType::kSingleStream);
   } else {
     return StreamKey(group_stream_map_.at(stream_id),
@@ -493,16 +561,16 @@ status_t ResultDispatcher::GetPendingShutterNotificationLocked(
   PendingShutter pending_shutter;
   status_t ret = pending_shutters_.GetReadyData(frame_number, pending_shutter);
   if (ret == OK) {
-    message.type = MessageType::kShutter;
-    message.message.shutter.frame_number = frame_number;
-    message.message.shutter.timestamp_ns = pending_shutter.timestamp_ns;
-    message.message.shutter.readout_timestamp_ns =
-        pending_shutter.readout_timestamp_ns;
+    message = ShutterMessage{
+        .frame_number = frame_number,
+        .timestamp_ns = static_cast<uint64_t>(pending_shutter.timestamp_ns),
+        .readout_timestamp_ns =
+            static_cast<uint64_t>(pending_shutter.readout_timestamp_ns),
+        .stream_group_state = std::move(pending_shutter.stream_group_state)};
     ALOGV("[%s] %s: Notify shutter for frame %u timestamp %" PRIu64
           " readout_timestamp %" PRIu64,
-          name_.c_str(), __FUNCTION__, message.message.shutter.frame_number,
-          message.message.shutter.timestamp_ns,
-          message.message.shutter.readout_timestamp_ns);
+          name_.c_str(), __FUNCTION__, frame_number,
+          pending_shutter.timestamp_ns, pending_shutter.readout_timestamp_ns);
   }
   return ret;
 }
@@ -513,9 +581,11 @@ void ResultDispatcher::NotifyShutters() {
   // TODO: b/347771898 - Update to not depend on running faster than data is
   // ready
   while (true) {
-    std::lock_guard<std::mutex> lock(result_lock_);
-    if (GetPendingShutterNotificationLocked(message) != OK) {
-      break;
+    {
+      std::lock_guard<std::mutex> lock(result_lock_);
+      if (GetPendingShutterNotificationLocked(message) != OK) {
+        break;
+      }
     }
     notify_(message);
   }
@@ -527,12 +597,14 @@ void ResultDispatcher::NotifyBatchShutters() {
   NotifyMessage message = {};
   // TODO: b/347771898 - Update to not depend on running faster than data is
   // ready
-  std::lock_guard<std::mutex> lock(result_lock_);
-  while (true) {
-    if (GetPendingShutterNotificationLocked(message) != OK) {
-      break;
+  {
+    std::lock_guard<std::mutex> lock(result_lock_);
+    while (true) {
+      if (GetPendingShutterNotificationLocked(message) != OK) {
+        break;
+      }
+      messages.push_back(message);
     }
-    messages.push_back(message);
   }
 
   if (!messages.empty()) {
@@ -543,7 +615,6 @@ void ResultDispatcher::NotifyBatchShutters() {
 void ResultDispatcher::NotifyCaptureResults(
     std::vector<std::unique_ptr<CaptureResult>> results) {
   ATRACE_CALL();
-  std::lock_guard<std::mutex> lock(process_capture_result_lock_);
   if (process_batch_capture_result_ != nullptr) {
     process_batch_capture_result_(std::move(results));
   } else {
@@ -728,16 +799,55 @@ status_t ResultDispatcher::DispatchQueue<FrameData>::GetReadyData(
 
 template <typename FrameData>
 void ResultDispatcher::DispatchQueue<FrameData>::PrintTimeoutMessages() {
-  for (auto& [frame_number, pending_data] : normal_request_map_) {
-    ALOGW("[%s] %s: pending %s for frame %u ready %d",
-          std::string(dispatcher_name_).c_str(), __FUNCTION__,
-          data_name_.c_str(), frame_number, pending_data.ready);
-  }
-  for (auto& [frame_number, pending_data] : reprocess_request_map_) {
-    ALOGW("[%s] %s: pending %s for frame %u ready %d",
-          std::string(dispatcher_name_).c_str(), __FUNCTION__,
-          data_name_.c_str(), frame_number, pending_data.ready);
-  }
+  const char* func_name = __FUNCTION__;
+  auto print_map = [this, func_name](const auto& request_map,
+                                     const char* map_name) {
+    if (request_map.empty()) {
+      return;
+    }
+
+    // Structure to hold a group of consecutive frames with the same ready state.
+    struct FrameGroup {
+      uint32_t start_frame = 0;
+      uint32_t end_frame = 0;
+      bool ready_state = false;
+    };
+    std::vector<FrameGroup> frame_groups;
+
+    for (const auto& [frame_number, frame_data] : request_map) {
+      const bool ready_state = frame_data.ready;
+      if (frame_groups.empty() ||
+          frame_number != frame_groups.back().end_frame + 1 ||
+          ready_state != frame_groups.back().ready_state) {
+        // Start a new group when the list is empty, or when the frame numbers
+        // are nonconsecutive, or when the ready state flips.
+        frame_groups.push_back({.start_frame = frame_number,
+                                .end_frame = frame_number,
+                                .ready_state = ready_state});
+      } else {
+        // Extend the current group
+        frame_groups.back().end_frame = frame_number;
+      }
+    }
+
+    // Print the grouped messages.
+    for (const FrameGroup& group : frame_groups) {
+      if (group.start_frame == group.end_frame) {
+        ALOGW("[%s] %s: %s: pending %s for frame %u ready %d",
+              std::string(dispatcher_name_).c_str(), func_name, map_name,
+              data_name_.c_str(), group.start_frame, group.ready_state);
+      } else {
+        ALOGW(
+            "[%s] %s: %s: pending %s for frames [%u - %u] (%u frames) ready %d",
+            std::string(dispatcher_name_).c_str(), func_name, map_name,
+            data_name_.c_str(), group.start_frame, group.end_frame,
+            group.end_frame - group.start_frame + 1, group.ready_state);
+      }
+    }
+  };
+
+  print_map(normal_request_map_, "normal_request_map");
+  print_map(reprocess_request_map_, "reprocess_request_map");
 }
 template class ResultDispatcher::DispatchQueue<ResultDispatcher::PendingShutter>;
 template class ResultDispatcher::DispatchQueue<ResultDispatcher::PendingBuffer>;

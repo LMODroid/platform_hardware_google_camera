@@ -58,6 +58,9 @@ class CaptureSession {
   // Process a capture request.
   virtual status_t ProcessRequest(const CaptureRequest& request) = 0;
 
+  virtual status_t ProcessBatchRequest(
+      const std::vector<CaptureRequest>& requests) = 0;
+
   // Flush all pending capture requests.
   virtual status_t Flush() = 0;
 
@@ -84,13 +87,14 @@ class ExternalCaptureSessionFactory {
       const StreamConfiguration& stream_config,
       ProcessCaptureResultFunc process_capture_result, NotifyFunc notify,
       HwlSessionCallback session_callback,
+      NotifyOverridePendingBufferFunc notify_override_pending_buffer,
       std::vector<HalStream>* hal_configured_streams,
       CameraBufferAllocatorHwl* camera_allocator_hwl) = 0;
 };
 
 #if !GCH_HWL_USE_DLOPEN
-extern "C" __attribute__((weak)) ExternalCaptureSessionFactory*
-GetCaptureSessionFactory();
+extern "C" __attribute__((weak))
+ExternalCaptureSessionFactory* GetCaptureSessionFactory();
 #endif
 
 }  // namespace google_camera_hal

@@ -266,6 +266,41 @@ void CameraDeviceSession::NotifyBatch(const std::vector<NotifyMessage>& results)
   }
 }
 
+void CameraDeviceSession::OverridePendingRequest(
+    uint32_t frame_number,
+    const std::vector<StreamGroupState>& stream_group_state) {
+  std::shared_lock lock(session_callback_lock_);
+  std::vector<int32_t> stream_ids;
+  for (const StreamGroupState& stream_group_state : stream_group_state) {
+    for (auto& stream_id : stream_group_state.activeStreamIds) {
+      stream_ids.push_back(stream_id);
+    }
+  }
+
+  {
+    std::lock_guard<std::mutex> lock(request_record_lock_);
+    auto pending_streams_it = pending_request_streams_.find(frame_number);
+    if (pending_streams_it == pending_request_streams_.end()) {
+      ALOGW("%s: frame %u is not in pending_request_streams_", __FUNCTION__,
+            frame_number);
+      return;
+    }
+
+    std::set<int32_t>& pending_streams = pending_streams_it->second;
+    for (const int32_t& stream_id : stream_ids) {
+      if (grouped_stream_id_map_.contains(stream_id)) {
+        pending_streams.erase(grouped_stream_id_map_.at(stream_id));
+      }
+      auto it = pending_streams.find(stream_id);
+      if (it == pending_streams.end()) {
+        pending_streams.insert(stream_id);
+      }
+    }
+  }
+
+  pending_requests_tracker_->OverridePendingRequestStream(frame_number,
+                                                          stream_group_state);
+}
 void CameraDeviceSession::InitializeCallbacks() {
   std::lock_guard lock(session_callback_lock_);
 
@@ -311,6 +346,12 @@ void CameraDeviceSession::InitializeCallbacks() {
         NotifyBatch(messages);
       });
 
+  camera_device_session_callback_.notify_override_pending_buffer =
+      NotifyOverridePendingBufferFunc(
+          [this](uint32_t frame_number,
+                 const std::vector<StreamGroupState>& state) {
+            OverridePendingRequest(frame_number, state);
+          });
   hwl_session_callback_.request_stream_buffers = HwlRequestBuffersFunc(
       [this](int32_t stream_id, uint32_t num_buffers,
              std::vector<StreamBuffer>* buffers, uint32_t frame_number) {
@@ -516,7 +557,7 @@ void CameraDeviceSession::DeriveGroupedStreamIdMap() {
 
   // For each stream group, map all the streams' ids to one id
   for (const auto& [group_id, stream_ids] : group_to_streams_map) {
-    for (size_t i = 1; i < stream_ids.size(); i++) {
+    for (size_t i = 0; i < stream_ids.size(); i++) {
       grouped_stream_id_map_[stream_ids[i]] = stream_ids[0];
     }
   }
@@ -548,6 +589,8 @@ status_t CameraDeviceSession::LoadExternalCaptureSession(
 }
 
 CameraDeviceSession::~CameraDeviceSession() {
+  std::lock_guard<std::mutex> lock(session_lock_);
+
   UnregisterThermalCallback();
 
   capture_session_ = nullptr;
@@ -679,6 +722,8 @@ status_t CameraDeviceSession::ConfigureStreams(
 
   multi_res_reprocess_ = stream_config.multi_resolution_input_image;
 
+  stream_config_mode_ = stream_config.operation_mode;
+
   // TODO: We would ideally want this to be a part of CreateCaptureSession,
   // which internally calls IsStreamCombinationSupported. However this
   // IsStreamCombinationSupported doesn't match the
@@ -713,7 +758,8 @@ status_t CameraDeviceSession::ConfigureStreams(
       &hal_config, camera_device_session_callback_.process_capture_result,
       camera_device_session_callback_.notify,
       camera_device_session_callback_.process_batch_capture_result,
-      camera_device_session_callback_.notify_batch);
+      camera_device_session_callback_.notify_batch,
+      camera_device_session_callback_.notify_override_pending_buffer);
 
   if (capture_session_ == nullptr) {
     ALOGE("%s: Cannot find a capture session compatible with stream config",
@@ -755,6 +801,9 @@ status_t CameraDeviceSession::ConfigureStreams(
       }
       hal_stream.is_hal_buffer_managed = true;
       hal_buffer_managed_stream_ids_.insert(hal_stream.id);
+      if (hal_stream.group_concurrency_enabled) {
+        group_concurrency_enabled_ = true;
+      }
     }
   }
 
@@ -1019,10 +1068,9 @@ void CameraDeviceSession::NotifyErrorMessage(uint32_t frame_number,
           frame_number);
     stream_id = kInvalidStreamId;
   }
-  NotifyMessage message = {.type = MessageType::kError,
-                           .message.error = {.frame_number = frame_number,
-                                             .error_stream_id = stream_id,
-                                             .error_code = error_code}};
+  NotifyMessage message = ErrorMessage{.frame_number = frame_number,
+                                       .error_stream_id = stream_id,
+                                       .error_code = error_code};
 
   std::shared_lock lock(session_callback_lock_);
   session_callback_.notify(message);
@@ -1222,6 +1270,8 @@ void CameraDeviceSession::CheckRequestForStreamBufferCacheManager(
     return;
   }
 
+  std::lock_guard<std::mutex> lock(request_record_lock_);
+
   // Note: This function should only be called if buffer_management_used_
   // is true.
   if (pending_request_streams_.empty()) {
@@ -1231,7 +1281,6 @@ void CameraDeviceSession::CheckRequestForStreamBufferCacheManager(
   // Add streams into pending_request_streams_
   uint32_t frame_number = request.frame_number;
   if (*need_to_process) {
-    std::lock_guard<std::mutex> lock(request_record_lock_);
     pending_results_.insert(frame_number);
     for (auto& stream_buffer : request.output_buffers) {
       bool is_hal_buffer_managed =
@@ -1325,6 +1374,10 @@ status_t CameraDeviceSession::ProcessCaptureRequest(
 
   status_t res;
   *num_processed_requests = 0;
+  std::vector<CaptureRequest> batch_requests;
+  if (requests.size() > 1) {
+    batch_requests.reserve(requests.size());
+  }
 
   for (auto& request : requests) {
     if (ATRACE_ENABLED()) {
@@ -1404,7 +1457,11 @@ status_t CameraDeviceSession::ProcessCaptureRequest(
             OK) {
           ALOGE("%s: Tracking requested quota buffers failed", __FUNCTION__);
         }
-      } else {
+      } else if (requests.size() == 1 ||
+                 stream_config_mode_ !=
+                     StreamConfigurationMode::kConstrainedHighSpeed) {
+        // Batch processing is only enabled for constrained high speed mode.
+        // For normal mode, process requests individually.
         std::shared_lock session_lock(capture_session_lock_);
         if (capture_session_ == nullptr) {
           ALOGE("%s: Capture session wasn't created.", __FUNCTION__);
@@ -1417,10 +1474,29 @@ status_t CameraDeviceSession::ProcessCaptureRequest(
                 __FUNCTION__, strerror(-res), res);
           return res;
         }
+      } else {
+        batch_requests.push_back(std::move(updated_request));
       }
     }
 
     (*num_processed_requests)++;
+  }
+
+  if (!batch_requests.empty()) {
+    std::shared_lock session_lock(capture_session_lock_);
+    if (capture_session_ == nullptr) {
+      ALOGE("%s: Capture session wasn't created.", __FUNCTION__);
+      (*num_processed_requests) -= batch_requests.size();
+      return NO_INIT;
+    }
+
+    res = capture_session_->ProcessBatchRequest(batch_requests);
+    if (res != OK) {
+      ALOGE("%s: Submitting batch requests to HWL session failed: %s (%d)",
+            __FUNCTION__, strerror(-res), res);
+      (*num_processed_requests) -= batch_requests.size();
+      return res;
+    }
   }
 
   return OK;
@@ -2031,22 +2107,22 @@ void CameraDeviceSession::TrackReturnedBuffers(
 bool CameraDeviceSession::ShouldSendNotifyMessage(const NotifyMessage& result) {
   {
     uint32_t frame_number = 0;
-    if (result.type == MessageType::kError) {
-      frame_number = result.message.error.frame_number;
-    } else if (result.type == MessageType::kShutter) {
-      frame_number = result.message.shutter.frame_number;
+    if (std::holds_alternative<ErrorMessage>(result)) {
+      frame_number = std::get<ErrorMessage>(result).frame_number;
+    } else if (std::holds_alternative<ShutterMessage>(result)) {
+      frame_number = std::get<ShutterMessage>(result).frame_number;
     }
     std::lock_guard<std::mutex> lock(request_record_lock_);
     // Strip out results for frame number that has been notified
     // ErrorCode::kErrorResult and ErrorCode::kErrorBuffer
     if ((error_notified_requests_.find(frame_number) !=
          error_notified_requests_.end()) &&
-        (result.type != MessageType::kShutter)) {
+        (!std::holds_alternative<ShutterMessage>(result))) {
       return false;
     }
 
-    if (result.type == MessageType::kError &&
-        result.message.error.error_code == ErrorCode::kErrorResult) {
+    if (std::holds_alternative<ErrorMessage>(result) &&
+        std::get<ErrorMessage>(result).error_code == ErrorCode::kErrorResult) {
       pending_results_.erase(frame_number);
 
       if (ignore_shutters_.find(frame_number) == ignore_shutters_.end()) {
@@ -2054,7 +2130,7 @@ bool CameraDeviceSession::ShouldSendNotifyMessage(const NotifyMessage& result) {
       }
     }
 
-    if (result.type == MessageType::kShutter) {
+    if (std::holds_alternative<ShutterMessage>(result)) {
       if (ignore_shutters_.find(frame_number) != ignore_shutters_.end()) {
         ignore_shutters_.erase(frame_number);
         return false;
@@ -2062,9 +2138,10 @@ bool CameraDeviceSession::ShouldSendNotifyMessage(const NotifyMessage& result) {
     }
   }
 
-  if (ATRACE_ENABLED() && result.type == MessageType::kShutter) {
+  if (ATRACE_ENABLED() && std::holds_alternative<ShutterMessage>(result)) {
     int64_t timestamp_ns_diff = 0;
-    int64_t current_timestamp_ns = result.message.shutter.timestamp_ns;
+    const ShutterMessage& shutter = std::get<ShutterMessage>(result);
+    int64_t current_timestamp_ns = shutter.timestamp_ns;
     if (last_timestamp_ns_for_trace_ != 0) {
       timestamp_ns_diff = current_timestamp_ns - last_timestamp_ns_for_trace_;
     }
@@ -2072,7 +2149,7 @@ bool CameraDeviceSession::ShouldSendNotifyMessage(const NotifyMessage& result) {
     last_timestamp_ns_for_trace_ = current_timestamp_ns;
 
     ATRACE_INT64("sensor_timestamp_diff", timestamp_ns_diff);
-    ATRACE_INT("timestamp_frame_number", result.message.shutter.frame_number);
+    ATRACE_INT("timestamp_frame_number", shutter.frame_number);
   }
 
   return true;

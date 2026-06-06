@@ -64,16 +64,15 @@ TEST(ResultProcessorTest, SetResultCallback) {
 
     result_processor->SetResultCallback(
         process_capture_result, notify,
-        /*process_batch_capture_result=*/nullptr, /*notify_batch=*/nullptr);
+        /*process_batch_capture_result=*/nullptr, /*notify_batch=*/nullptr,
+        /*notify_override_pending_buffer*/ nullptr);
   }
 }
 
 void SendResultsAndMessages(ResultProcessor* result_processor) {
-  ProcessBlockNotifyMessage shutter_message = {
-      .message = {.type = MessageType::kShutter}};
+  ProcessBlockNotifyMessage shutter_message = {.message = ShutterMessage{}};
 
-  ProcessBlockNotifyMessage error_message = {
-      .message = {.type = MessageType::kError}};
+  ProcessBlockNotifyMessage error_message = {.message = ErrorMessage{}};
 
   // Verify it can handle various results.
   ProcessBlockResult null_result;
@@ -99,11 +98,12 @@ TEST(ResultProcessorTest, AddPendingRequests) {
     ASSERT_NE(result_processor, nullptr)
         << "Creating a result processor failed";
 
-    std::vector<ProcessBlockRequest> requests(1);
-    requests[0].request.output_buffers = {StreamBuffer{}};
+    ProcessBlockRequest block_request;
+    block_request.request.output_buffers = {StreamBuffer{}};
 
-    EXPECT_EQ(
-        result_processor->AddPendingRequests(requests, requests[0].request), OK);
+    EXPECT_EQ(result_processor->AddPendingRequest(block_request,
+                                                  block_request.request),
+              OK);
   }
 }
 
@@ -123,7 +123,8 @@ TEST(ResultProcessorTest, ProcessResultAndNotify) {
     // Test again after setting result callback.
     result_processor->SetResultCallback(
         process_capture_result, notify,
-        /*process_batch_capture_result=*/nullptr, /*notify_batch=*/nullptr);
+        /*process_batch_capture_result=*/nullptr, /*notify_batch=*/nullptr,
+        /*notify_override_pending_buffer*/ nullptr);
     SendResultsAndMessages(result_processor.get());
   }
 }
@@ -142,9 +143,11 @@ TEST(ResultProcessorTest, BasicResultProcessorResultAndNotify) {
   NotifyFunc notify = NotifyFunc(
       [&](const NotifyMessage& /*message*/) { message_received = true; });
 
-  result_processor->SetResultCallback(process_capture_result, notify,
-                                      /*process_batch_capture_result=*/nullptr,
-                                      /*notify_batch=*/nullptr);
+  result_processor->SetResultCallback(
+      process_capture_result, notify,
+      /*process_batch_capture_result=*/nullptr,
+      /*notify_batch=*/nullptr,
+      /*notify_override_pending_buffer*/ nullptr);
 
   ProcessBlockResult null_result;
   result_processor->ProcessResult(std::move(null_result));
@@ -174,16 +177,19 @@ TEST(ResultProcessorTest, BasicResultProcessorAddPendingRequest) {
 
   NotifyFunc notify = NotifyFunc([&](const NotifyMessage& /*message*/) {});
 
-  result_processor->SetResultCallback(process_capture_result, notify,
-                                      /*process_batch_capture_result=*/nullptr,
-                                      /*notify_batch=*/nullptr);
+  result_processor->SetResultCallback(
+      process_capture_result, notify,
+      /*process_batch_capture_result=*/nullptr,
+      /*notify_batch=*/nullptr,
+      /*notify_override_pending_buffer*/ nullptr);
 
-  std::vector<ProcessBlockRequest> requests(1);
-  requests[0].request.output_buffers = {StreamBuffer{}};
+  ProcessBlockRequest block_request;
+  block_request.request.output_buffers = {StreamBuffer{}};
 
   CaptureRequest remaining_request;
   remaining_request.output_buffers.push_back({.buffer = kTestBufferHandle});
-  EXPECT_NE(result_processor->AddPendingRequests(requests, remaining_request), OK)
+  EXPECT_NE(
+      result_processor->AddPendingRequest(block_request, remaining_request), OK)
       << "Adding a pending request with a remaining output buffer that's not"
       << "included in the request should fail.";
 }

@@ -49,9 +49,13 @@ class RealtimeProcessBlock : public ProcessBlock {
   status_t GetConfiguredHalStreams(
       std::vector<HalStream>* hal_streams) const override;
 
-  status_t ProcessRequests(
-      const std::vector<ProcessBlockRequest>& process_block_requests,
+  status_t ProcessRequest(
+      ProcessBlockRequest process_block_request,
       const CaptureRequest& remaining_session_request) override;
+
+  status_t ProcessBatchRequest(
+      std::vector<ProcessBlockRequest> process_block_requests,
+      const std::vector<CaptureRequest>& remaining_session_requests) override;
 
   status_t Flush() override;
   // Override functions of ProcessBlock end.
@@ -81,6 +85,10 @@ class RealtimeProcessBlock : public ProcessBlock {
                                 const NotifyMessage& message);
 
   void NotifyHwlPipelineBatchMessage(const std::vector<NotifyMessage>& messages);
+
+  void NotifyHwlOverridePendingBuffer(
+      uint32_t frame_number,
+      const std::vector<StreamGroupState>& stream_group_states);
 
   HwlPipelineCallback hwl_pipeline_callback_;
   CameraDeviceSessionHwl* device_session_hwl_ = nullptr;
