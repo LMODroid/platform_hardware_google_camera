@@ -22,34 +22,6 @@ package {
     default_applicable_licenses: ["Android-Apache-2.0"],
 }
 
-soong_config_module_type {
-    name: "gch_lazy_hal_cc_defaults",
-    module_type: "cc_defaults",
-    config_namespace: "gch",
-    bool_variables: ["use_lazy_hal"],
-    properties: ["enabled"],
-}
-
-gch_lazy_hal_cc_defaults {
-    name: "camera_service_eager_hal_defaults",
-    enabled: true,
-    soong_config_variables: {
-        use_lazy_hal: {
-            enabled: false,
-        },
-    },
-}
-
-gch_lazy_hal_cc_defaults {
-    name: "camera_service_lazy_hal_defaults",
-    enabled: false,
-    soong_config_variables: {
-        use_lazy_hal: {
-            enabled: true,
-        },
-    },
-}
-
 // Exported for use in vendor/google/services/LyricCameraHAL/src/
 python_binary_host {
     name: "camera_hal_version_script",
@@ -69,14 +41,13 @@ cc_genrule {
     out: ["aidl_camera_build_version.h"],
 }
 
-cc_defaults {
-    name: "camera_service_defaults_common",
+cc_library {
+    name: "libgooglecamerahalservice",
     defaults: [
         "google_camera_hal_defaults",
         "apex_update_listener_cc_defaults_static",
     ],
     vendor: true,
-    relative_install_path: "hw",
     srcs: [
         "aidl_camera_device.cc",
         "aidl_camera_device_session.cc",
@@ -114,6 +85,7 @@ cc_defaults {
     static_libs: [
         "libaidlcommonsupport",
     ],
+    export_include_dirs: ["."],
 }
 
 vintf_fragment {
@@ -122,32 +94,24 @@ vintf_fragment {
     soc_specific: true,
 }
 
-cc_defaults {
-    name: "hardware_camera_service_defaults",
-    defaults: [
-        "camera_service_defaults_common",
-    ],
+cc_binary {
+    name: "android.hardware.camera.provider@2.7-service-google",
+    vendor: true,
+    compile_multilib: "first",
+    relative_install_path: "hw",
     srcs: [
         "aidl_service_main.cc",
     ],
+    shared_libs: [
+        "libgooglecamerahalservice",
+    ],
     vintf_fragment_modules: ["hardware_camera_vintf"],
-}
-
-cc_binary {
-    name: "android.hardware.camera.provider@2.7-service-google",
-    defaults: [
-        "hardware_camera_service_defaults",
-        "camera_service_eager_hal_defaults",
-    ],
-    init_rc: ["android.hardware.camera.provider@2.7-service-google.rc"],
-}
-
-cc_binary {
-    name: "android.hardware.camera.provider@2.7-service-google-lazy",
-    defaults: [
-        "hardware_camera_service_defaults",
-        "camera_service_lazy_hal_defaults",
-    ],
-    init_rc: ["android.hardware.camera.provider@2.7-service-google-lazy.rc"],
-    cflags: ["-DLAZY_SERVICE"],
+    init_rc: select(soong_config_variable("gch", "use_lazy_hal"), {
+        true: ["android.hardware.camera.provider@2.7-service-google-lazy.rc"],
+        default: ["android.hardware.camera.provider@2.7-service-google.rc"],
+    }),
+    cflags: select(soong_config_variable("gch", "use_lazy_hal"), {
+        true: ["-DLAZY_SERVICE=true"],
+        default: [],
+    }),
 }

@@ -17,9 +17,12 @@
 #ifndef HARDWARE_GOOGLE_CAMERA_HAL_AIDL_SERVICE_AIDL_SERVICE_H_
 #define HARDWARE_GOOGLE_CAMERA_HAL_AIDL_SERVICE_AIDL_SERVICE_H_
 
+#include <string_view>
+
 namespace android::hardware::camera {
 
 struct CameraServiceOptions {
+  std::string_view apex_name;
   bool is_lazy = false;
 };
 
