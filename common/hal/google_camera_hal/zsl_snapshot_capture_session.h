@@ -24,6 +24,7 @@
 #include "capture_session.h"
 #include "capture_session_utils.h"
 #include "capture_session_wrapper_process_block.h"
+#include "entry_points.h"
 #include "hwl_types.h"
 #include "process_block.h"
 #include "realtime_zsl_request_processor.h"
@@ -51,7 +52,8 @@ class ZslSnapshotCaptureSession : public CaptureSession {
   // Return if the device session HWL and stream configuration are supported.
   static bool IsStreamConfigurationSupported(
       CameraDeviceSessionHwl* device_session_hwl,
-      const StreamConfiguration& stream_config);
+      const StreamConfiguration& stream_config,
+      const CreateZslSnapshotProcessBlockFunc& create_zsl_snapshot_process_block);
 
   // Create a ZslSnapshotCaptureSession.
   //
@@ -72,6 +74,7 @@ class ZslSnapshotCaptureSession : public CaptureSession {
       CameraBufferAllocatorHwl* camera_buffer_allocator_hwl,
       CameraDeviceSessionHwl* camera_device_session_hwl,
       std::vector<HalStream>* hal_configured_streams,
+      CreateZslSnapshotProcessBlockFunc create_zsl_snapshot_process_block,
       ProcessCaptureResultFunc process_capture_result, NotifyFunc notify);
 
   virtual ~ZslSnapshotCaptureSession();
@@ -97,7 +100,8 @@ class ZslSnapshotCaptureSession : public CaptureSession {
       const std::vector<CaptureSessionEntryFuncs>& capture_session_entries,
       HwlSessionCallback hwl_session_callback,
       CameraBufferAllocatorHwl* camera_buffer_allocator_hwl,
-      CameraDeviceSessionHwl* camera_device_session_hwl);
+      CameraDeviceSessionHwl* camera_device_session_hwl,
+      CreateZslSnapshotProcessBlockFunc create_zsl_snapshot_process_block);
 
  private:
   static constexpr uint32_t kPartialResult = 1;
@@ -181,8 +185,7 @@ class ZslSnapshotCaptureSession : public CaptureSession {
 
   std::vector<HalStream>* hal_config_ = nullptr;
 
-  using GetProcessBlockFactoryFunc = ExternalProcessBlockFactory* (*)();
-  GetProcessBlockFactoryFunc snapshot_process_block_factory_;
+  CreateZslSnapshotProcessBlockFunc create_zsl_snapshot_process_block_;
 
   // Partial result count reported by HAL
   uint32_t partial_result_count_ = 1;

@@ -19,11 +19,14 @@
 
 #include <string_view>
 
+#include "entry_points.h"
+
 namespace android::hardware::camera {
 
 struct CameraServiceOptions {
   std::string_view apex_name;
   bool is_lazy = false;
+  google_camera_hal::EntryPoints entry_points;
 };
 
 int CameraServiceMain(const CameraServiceOptions& options);

@@ -104,7 +104,13 @@ cc_binary {
     ],
     shared_libs: [
         "libgooglecamerahalservice",
-    ],
+        "libgooglecamerahal",
+        "liblog",
+        "libutils",
+    ] + select(soong_config_variable("gch", "hwl_library"), {
+        "lyric": ["//vendor/google/services/LyricCameraHAL/src:liblyric_hwl"],
+        default: [],
+    }),
     vintf_fragment_modules: ["hardware_camera_vintf"],
     init_rc: select(soong_config_variable("gch", "use_lazy_hal"), {
         true: ["android.hardware.camera.provider@2.7-service-google-lazy.rc"],
@@ -113,5 +119,8 @@ cc_binary {
     cflags: select(soong_config_variable("gch", "use_lazy_hal"), {
         true: ["-DLAZY_SERVICE=true"],
         default: [],
+    }) + select(soong_config_variable("gch", "hwl_library"), {
+        "lyric": [],
+        default: ["-DGCH_HWL_USE_DLOPEN=1"],
     }),
 }

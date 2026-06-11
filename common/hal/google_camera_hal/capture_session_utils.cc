@@ -22,6 +22,7 @@
 #include "camera_buffer_allocator_hwl.h"
 #include "camera_device_session_hwl.h"
 #include "capture_session.h"
+#include "entry_points.h"
 #include "hal_types.h"
 #include "hwl_types.h"
 
@@ -39,18 +40,21 @@ std::unique_ptr<CaptureSession> CreateCaptureSession(
     CameraBufferAllocatorHwl* camera_buffer_allocator_hwl,
     CameraDeviceSessionHwl* camera_device_session_hwl,
     std::vector<HalStream>* hal_config,
+    CreateZslSnapshotProcessBlockFunc create_zsl_snapshot_process_block,
     ProcessCaptureResultFunc process_capture_result, NotifyFunc notify,
     ProcessBatchCaptureResultFunc process_batch_capture_result,
     NotifyBatchFunc notify_batch,
     NotifyOverridePendingBufferFunc notify_override_pending_buffer) {
   // first pass: check predefined wrapper capture session
   for (const auto& sessionEntry : wrapper_capture_session_entries) {
-    if (sessionEntry.IsStreamConfigurationSupported(camera_device_session_hwl,
-                                                    stream_config)) {
+    if (sessionEntry.IsStreamConfigurationSupported(
+            camera_device_session_hwl, stream_config,
+            create_zsl_snapshot_process_block)) {
       return sessionEntry.CreateSession(
           stream_config, external_capture_session_entries,
           capture_session_entries, std::move(hwl_session_callback),
           camera_buffer_allocator_hwl, camera_device_session_hwl, hal_config,
+          std::move(create_zsl_snapshot_process_block),
           std::move(process_capture_result), std::move(notify));
     }
   }

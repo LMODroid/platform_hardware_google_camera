@@ -25,7 +25,6 @@
 #include "gralloc_buffer_allocator.h"
 #include "mock_device_session_hwl.h"
 #include "test_utils.h"
-#include "utils.h"
 
 namespace android {
 namespace google_camera_hal {
@@ -51,7 +50,9 @@ class CameraDeviceSessionTests : public ::testing::Test {
                              std::unique_ptr<CameraDeviceSession>* session) {
     ASSERT_NE(session, nullptr);
 
-    *session = CameraDeviceSession::Create(std::move(session_hwl), {});
+    *session = CameraDeviceSession::Create(
+        std::move(session_hwl), /*create_capture_session_factory=*/{},
+        /*create_zsl_snapshot_process_block=*/{});
     ASSERT_NE(*session, nullptr);
   }
 
@@ -254,7 +255,9 @@ class CameraDeviceSessionTests : public ::testing::Test {
 
 TEST_F(CameraDeviceSessionTests, Create) {
   auto session = CameraDeviceSession::Create(
-      /*device_session_hwl=*/nullptr, {});
+      /*device_session_hwl=*/nullptr,
+      /*create_capture_session_factory=*/{},
+      /*create_zsl_snapshot_process_block=*/{});
   EXPECT_EQ(session, nullptr);
 
   uint32_t num_sessions = 5;
