@@ -141,8 +141,6 @@ class CameraDevice {
   CameraBufferAllocatorHwl* camera_allocator_hwl_ = nullptr;
 
   std::vector<GetCaptureSessionFactoryFunc> external_session_factory_entries_;
-  // Opened library handles that should be closed on destruction
-  std::vector<void*> external_capture_session_lib_handles_;
   // Stream use cases supported by this camera device
   std::map<uint32_t, std::set<int64_t>> camera_id_to_stream_use_cases_;
 };
