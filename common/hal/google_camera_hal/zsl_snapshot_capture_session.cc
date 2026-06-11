@@ -232,10 +232,7 @@ ZslSnapshotCaptureSession::~ZslSnapshotCaptureSession() {
   if (camera_device_session_hwl_ != nullptr) {
     camera_device_session_hwl_->DestroyPipelines();
   }
-  // Need to explicitly release SnapshotProcessBlock by releasing
-  // SnapshotRequestProcessor before the lib handle is released.
   release_thread.join();
-  dlclose(snapshot_process_block_lib_handle_);
 
   ALOGI("%s: finished", __FUNCTION__);
 }
