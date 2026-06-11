@@ -40,17 +40,6 @@ namespace android {
 namespace google_camera_hal {
 namespace {
 
-#if GCH_HWL_USE_DLOPEN
-// HAL external process block library path
-#if defined(_LP64)
-constexpr char kExternalProcessBlockDir[] =
-    "/vendor/lib64/camera/google_proprietary/";
-#else  // defined(_LP64)
-constexpr char kExternalProcessBlockDir[] =
-    "/vendor/lib/camera/google_proprietary/";
-#endif
-#endif  // GCH_HWL_USE_DLOPEN
-
 constexpr char k3PZslEverywhereEnabled[] =
     "vendor.camera.debug.3p_zsl_everywhere_enabled";
 
@@ -98,42 +87,7 @@ std::unique_ptr<ProcessBlock>
 ZslSnapshotCaptureSession::CreateSnapshotProcessBlock() {
   ATRACE_CALL();
 #if GCH_HWL_USE_DLOPEN
-  bool found_process_block = false;
-  for (const auto& lib_path :
-       utils::FindLibraryPaths(kExternalProcessBlockDir)) {
-    ALOGI("%s: Loading %s", __FUNCTION__, lib_path.c_str());
-    void* lib_handle = nullptr;
-    lib_handle = dlopen(lib_path.c_str(), RTLD_NOW);
-    if (lib_handle == nullptr) {
-      ALOGW("Failed loading %s.", lib_path.c_str());
-      continue;
-    }
-
-    GetProcessBlockFactoryFunc external_process_block_t =
-        reinterpret_cast<GetProcessBlockFactoryFunc>(
-            dlsym(lib_handle, "GetProcessBlockFactory"));
-    if (external_process_block_t == nullptr) {
-      ALOGE("%s: dlsym failed (%s) when loading %s.", __FUNCTION__,
-            "GetProcessBlockFactoryFunc", lib_path.c_str());
-      dlclose(lib_handle);
-      lib_handle = nullptr;
-      continue;
-    }
-
-    if (external_process_block_t()->GetBlockName() == "SnapshotProcessBlock") {
-      snapshot_process_block_factory_ = external_process_block_t;
-      snapshot_process_block_lib_handle_ = lib_handle;
-      found_process_block = true;
-      break;
-    }
-  }
-  if (!found_process_block) {
-    ALOGE("%s: snapshot process block does not exist", __FUNCTION__);
-    return nullptr;
-  }
-
-  return snapshot_process_block_factory_()->CreateProcessBlock(
-      camera_device_session_hwl_);
+  return nullptr;
 #else
   if (GetSnapshotProcessBlockFactory == nullptr) {
     ALOGE("%s: snapshot process block does not exist", __FUNCTION__);
@@ -235,6 +189,19 @@ std::unique_ptr<CaptureSession> ZslSnapshotCaptureSession::Create(
     std::vector<HalStream>* hal_configured_streams,
     ProcessCaptureResultFunc process_capture_result, NotifyFunc notify) {
   ATRACE_CALL();
+#if GCH_HWL_USE_DLOPEN
+  ALOGE("ZslSnapshotCaptureSession not supported with GCH_HWL_USE_DLOPEN");
+  (void)stream_config;
+  (void)external_capture_session_entries;
+  (void)capture_session_entries;
+  (void)hwl_session_callback;
+  (void)camera_buffer_allocator_hwl;
+  (void)camera_device_session_hwl;
+  (void)hal_configured_streams;
+  (void)process_capture_result;
+  (void)notify;
+  return nullptr;
+#else
   auto session =
       std::unique_ptr<ZslSnapshotCaptureSession>(new ZslSnapshotCaptureSession(
           external_capture_session_entries, capture_session_entries,
@@ -254,6 +221,7 @@ std::unique_ptr<CaptureSession> ZslSnapshotCaptureSession::Create(
     return nullptr;
   }
   return session;
+#endif
 }
 
 ZslSnapshotCaptureSession::~ZslSnapshotCaptureSession() {
