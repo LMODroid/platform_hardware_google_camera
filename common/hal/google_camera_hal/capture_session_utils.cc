@@ -16,7 +16,14 @@
 
 #include "capture_session_utils.h"
 
-#include "zsl_snapshot_capture_session.h"
+#include <utility>
+#include <vector>
+
+#include "camera_buffer_allocator_hwl.h"
+#include "camera_device_session_hwl.h"
+#include "capture_session.h"
+#include "hal_types.h"
+#include "hwl_types.h"
 
 namespace android {
 namespace google_camera_hal {
@@ -42,9 +49,9 @@ std::unique_ptr<CaptureSession> CreateCaptureSession(
                                                     stream_config)) {
       return sessionEntry.CreateSession(
           stream_config, external_capture_session_entries,
-          capture_session_entries, hwl_session_callback,
+          capture_session_entries, std::move(hwl_session_callback),
           camera_buffer_allocator_hwl, camera_device_session_hwl, hal_config,
-          process_capture_result, notify);
+          std::move(process_capture_result), std::move(notify));
     }
   }
 
@@ -53,9 +60,11 @@ std::unique_ptr<CaptureSession> CreateCaptureSession(
     if (externalSession->IsStreamConfigurationSupported(
             camera_device_session_hwl, stream_config)) {
       return externalSession->CreateSession(
-          camera_device_session_hwl, stream_config, process_capture_result,
-          notify, hwl_session_callback, notify_override_pending_buffer,
-          hal_config, camera_buffer_allocator_hwl);
+          camera_device_session_hwl, stream_config,
+          std::move(process_capture_result), std::move(notify),
+          std::move(hwl_session_callback),
+          std::move(notify_override_pending_buffer), hal_config,
+          camera_buffer_allocator_hwl);
     }
   }
 
@@ -67,7 +76,7 @@ std::unique_ptr<CaptureSession> CreateCaptureSession(
           camera_device_session_hwl, stream_config,
           std::move(process_capture_result),
           std::move(process_batch_capture_result), std::move(notify),
-          std::move(notify_batch), hwl_session_callback,
+          std::move(notify_batch), std::move(hwl_session_callback),
           std::move(notify_override_pending_buffer), hal_config,
           camera_buffer_allocator_hwl);
     }

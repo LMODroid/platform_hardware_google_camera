@@ -205,7 +205,7 @@ std::unique_ptr<CaptureSession> ZslSnapshotCaptureSession::Create(
   auto session =
       std::unique_ptr<ZslSnapshotCaptureSession>(new ZslSnapshotCaptureSession(
           external_capture_session_entries, capture_session_entries,
-          hwl_session_callback, camera_buffer_allocator_hwl,
+          std::move(hwl_session_callback), camera_buffer_allocator_hwl,
           camera_device_session_hwl));
   if (session == nullptr) {
     ALOGE("%s: Creating ZslSnapshotCaptureSession failed.", __FUNCTION__);
@@ -213,8 +213,8 @@ std::unique_ptr<CaptureSession> ZslSnapshotCaptureSession::Create(
   }
 
   status_t res = session->Initialize(camera_device_session_hwl, stream_config,
-                                     process_capture_result, notify,
-                                     hal_configured_streams);
+                                     std::move(process_capture_result),
+                                     std::move(notify), hal_configured_streams);
   if (res != OK) {
     ALOGE("%s: Initializing ZslSnapshotCaptureSession failed: %s (%d).",
           __FUNCTION__, strerror(-res), res);
@@ -568,7 +568,7 @@ ZslSnapshotCaptureSession::ZslSnapshotCaptureSession(
     CameraDeviceSessionHwl* camera_device_session_hwl)
     : external_capture_session_entries_(external_capture_session_entries),
       capture_session_entries_(capture_session_entries),
-      hwl_session_callback_(hwl_session_callback),
+      hwl_session_callback_(std::move(hwl_session_callback)),
       camera_buffer_allocator_hwl_(camera_buffer_allocator_hwl),
       camera_device_session_hwl_(camera_device_session_hwl) {
 }
@@ -715,14 +715,14 @@ status_t ZslSnapshotCaptureSession::Flush() {
   ATRACE_CALL();
   status_t res = realtime_request_processor_->Flush();
   if (res != OK) {
-    ALOGE("%s: realtime_request_processor_->Flush() failed: %d",
-          __FUNCTION__, res);
+    ALOGE("%s: realtime_request_processor_->Flush() failed: %d", __FUNCTION__,
+          res);
     return res;
   }
   res = snapshot_request_processor_->Flush();
   if (res != OK) {
-    ALOGE("%s: snapshot_request_processor_->Flush() failed: %d",
-          __FUNCTION__, res);
+    ALOGE("%s: snapshot_request_processor_->Flush() failed: %d", __FUNCTION__,
+          res);
   }
   return res;
 }
