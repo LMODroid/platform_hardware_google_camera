@@ -387,7 +387,8 @@ class CameraDeviceSession {
   static std::vector<CaptureSessionEntryFuncs> kCaptureSessionEntries;
 
   // External capture session entry points
-  std::vector<ExternalCaptureSessionFactory*> external_capture_session_entries_;
+  std::vector<std::unique_ptr<ExternalCaptureSessionFactory>>
+      external_capture_session_entries_;
 
   // Opened library handles that should be closed on destruction
   std::vector<void*> external_capture_session_lib_handles_;

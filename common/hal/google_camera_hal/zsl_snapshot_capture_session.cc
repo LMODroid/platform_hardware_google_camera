@@ -180,7 +180,7 @@ bool ZslSnapshotCaptureSession::IsStreamConfigurationSupported(
 
 std::unique_ptr<CaptureSession> ZslSnapshotCaptureSession::Create(
     const StreamConfiguration& stream_config,
-    const std::vector<ExternalCaptureSessionFactory*>&
+    const std::vector<std::unique_ptr<ExternalCaptureSessionFactory>>&
         external_capture_session_entries,
     const std::vector<CaptureSessionEntryFuncs>& capture_session_entries,
     HwlSessionCallback hwl_session_callback,
@@ -560,7 +560,7 @@ status_t ZslSnapshotCaptureSession::PurgeHalConfiguredStream(
 }
 
 ZslSnapshotCaptureSession::ZslSnapshotCaptureSession(
-    const std::vector<ExternalCaptureSessionFactory*>&
+    const std::vector<std::unique_ptr<ExternalCaptureSessionFactory>>&
         external_capture_session_entries,
     const std::vector<CaptureSessionEntryFuncs>& capture_session_entries,
     HwlSessionCallback hwl_session_callback,

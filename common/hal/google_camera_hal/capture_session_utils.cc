@@ -32,7 +32,7 @@ std::unique_ptr<CaptureSession> CreateCaptureSession(
     const StreamConfiguration& stream_config,
     const std::vector<WrapperCaptureSessionEntryFuncs>&
         wrapper_capture_session_entries,
-    const std::vector<ExternalCaptureSessionFactory*>&
+    const std::vector<std::unique_ptr<ExternalCaptureSessionFactory>>&
         external_capture_session_entries,
     const std::vector<CaptureSessionEntryFuncs>& capture_session_entries,
     HwlSessionCallback hwl_session_callback,
@@ -44,7 +44,7 @@ std::unique_ptr<CaptureSession> CreateCaptureSession(
     NotifyBatchFunc notify_batch,
     NotifyOverridePendingBufferFunc notify_override_pending_buffer) {
   // first pass: check predefined wrapper capture session
-  for (auto sessionEntry : wrapper_capture_session_entries) {
+  for (const auto& sessionEntry : wrapper_capture_session_entries) {
     if (sessionEntry.IsStreamConfigurationSupported(camera_device_session_hwl,
                                                     stream_config)) {
       return sessionEntry.CreateSession(
@@ -56,7 +56,7 @@ std::unique_ptr<CaptureSession> CreateCaptureSession(
   }
 
   // second pass: check loaded external capture sessions
-  for (auto externalSession : external_capture_session_entries) {
+  for (const auto& externalSession : external_capture_session_entries) {
     if (externalSession->IsStreamConfigurationSupported(
             camera_device_session_hwl, stream_config)) {
       return externalSession->CreateSession(
@@ -69,7 +69,7 @@ std::unique_ptr<CaptureSession> CreateCaptureSession(
   }
 
   // third pass: check predefined capture sessions
-  for (auto sessionEntry : capture_session_entries) {
+  for (const auto& sessionEntry : capture_session_entries) {
     if (sessionEntry.IsStreamConfigurationSupported(camera_device_session_hwl,
                                                     stream_config)) {
       return sessionEntry.CreateSession(
