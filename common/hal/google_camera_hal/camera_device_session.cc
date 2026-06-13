@@ -582,7 +582,7 @@ status_t CameraDeviceSession::LoadExternalCaptureSession(
       continue;
     }
 
-    external_capture_session_entries_.push_back(external_session);
+    external_capture_session_entries_.emplace_back(external_session);
   }
 
   return OK;
@@ -596,9 +596,6 @@ CameraDeviceSession::~CameraDeviceSession() {
   capture_session_ = nullptr;
   device_session_hwl_ = nullptr;
 
-  for (auto external_session : external_capture_session_entries_) {
-    delete external_session;
-  }
   external_capture_session_entries_.clear();
 
   FreeImportedBufferHandles();

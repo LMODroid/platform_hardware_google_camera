@@ -36,7 +36,7 @@ namespace google_camera_hal {
 
 std::unique_ptr<CaptureSessionWrapperProcessBlock>
 CaptureSessionWrapperProcessBlock::Create(
-    const std::vector<ExternalCaptureSessionFactory*>&
+    const std::vector<std::unique_ptr<ExternalCaptureSessionFactory>>&
         external_capture_session_entries,
     const std::vector<CaptureSessionEntryFuncs>& capture_session_entries,
     HwlSessionCallback hwl_session_callback,
@@ -74,7 +74,7 @@ bool CaptureSessionWrapperProcessBlock::IsSupported(
 }
 
 CaptureSessionWrapperProcessBlock::CaptureSessionWrapperProcessBlock(
-    const std::vector<ExternalCaptureSessionFactory*>&
+    const std::vector<std::unique_ptr<ExternalCaptureSessionFactory>>&
         external_capture_session_entries,
     const std::vector<CaptureSessionEntryFuncs>& capture_session_entries,
     HwlSessionCallback hwl_session_callback,

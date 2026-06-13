@@ -141,17 +141,6 @@ static void MadviseAnonVma(google_camera_hal::HwlMemoryConfig memory_config) {
 
 namespace google_camera_hal {
 
-// HAL external capture session library path
-#if GCH_HWL_USE_DLOPEN
-#if defined(_LP64)
-constexpr char kExternalCaptureSessionDir[] =
-    "/vendor/lib64/camera/capture_sessions/";
-#else  // defined(_LP64)
-constexpr char kExternalCaptureSessionDir[] =
-    "/vendor/lib/camera/capture_sessions/";
-#endif
-#endif
-
 HwlMemoryConfig CameraDevice::applied_memory_config_;
 std::mutex CameraDevice::applied_memory_config_mutex_;
 
@@ -430,41 +419,13 @@ void CameraDevice::WarmUp() {
 status_t CameraDevice::LoadExternalCaptureSession() {
   ATRACE_CALL();
 
+#if !GCH_HWL_USE_DLOPEN
   if (external_session_factory_entries_.size() > 0) {
     ALOGI("%s: External capture session libraries already loaded; skip.",
           __FUNCTION__);
     return OK;
   }
 
-#if GCH_HWL_USE_DLOPEN
-  for (const auto& lib_path :
-       utils::FindLibraryPaths(kExternalCaptureSessionDir)) {
-    ALOGI("%s: Loading %s", __FUNCTION__, lib_path.c_str());
-    void* lib_handle = nullptr;
-    // load shared library and never unload
-    // TODO(b/...): Switch to using build-system based HWL
-    //   loading and remove dlopen here?
-    lib_handle = dlopen(lib_path.c_str(), RTLD_NOW);
-    if (lib_handle == nullptr) {
-      ALOGW("Failed loading %s.", lib_path.c_str());
-      continue;
-    }
-
-    GetCaptureSessionFactoryFunc external_session_factory_t =
-        reinterpret_cast<GetCaptureSessionFactoryFunc>(
-            dlsym(lib_handle, "GetCaptureSessionFactory"));
-    if (external_session_factory_t == nullptr) {
-      ALOGE("%s: dlsym failed (%s) when loading %s.", __FUNCTION__,
-            "GetCaptureSessionFactory", lib_path.c_str());
-      dlclose(lib_handle);
-      lib_handle = nullptr;
-      continue;
-    }
-
-    external_session_factory_entries_.push_back(external_session_factory_t);
-    external_capture_session_lib_handles_.push_back(lib_handle);
-  }
-#else
   if (GetCaptureSessionFactory) {
     external_session_factory_entries_.push_back(GetCaptureSessionFactory);
   }

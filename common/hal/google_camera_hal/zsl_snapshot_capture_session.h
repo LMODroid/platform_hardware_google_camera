@@ -65,7 +65,7 @@ class ZslSnapshotCaptureSession : public CaptureSession {
   // lifetime of ZslSnapshotCaptureSession.
   static std::unique_ptr<CaptureSession> Create(
       const StreamConfiguration& stream_config,
-      const std::vector<ExternalCaptureSessionFactory*>&
+      const std::vector<std::unique_ptr<ExternalCaptureSessionFactory>>&
           external_capture_session_entries,
       const std::vector<CaptureSessionEntryFuncs>& capture_session_entries,
       HwlSessionCallback hwl_session_callback,
@@ -92,7 +92,7 @@ class ZslSnapshotCaptureSession : public CaptureSession {
 
  protected:
   ZslSnapshotCaptureSession(
-      const std::vector<ExternalCaptureSessionFactory*>&
+      const std::vector<std::unique_ptr<ExternalCaptureSessionFactory>>&
           external_capture_session_entries,
       const std::vector<CaptureSessionEntryFuncs>& capture_session_entries,
       HwlSessionCallback hwl_session_callback,
@@ -171,7 +171,7 @@ class ZslSnapshotCaptureSession : public CaptureSession {
   // For error notify to framework directly
   NotifyFunc device_session_notify_;
 
-  const std::vector<ExternalCaptureSessionFactory*>&
+  const std::vector<std::unique_ptr<ExternalCaptureSessionFactory>>&
       external_capture_session_entries_;
   const std::vector<CaptureSessionEntryFuncs>& capture_session_entries_;
   HwlSessionCallback hwl_session_callback_;
@@ -183,8 +183,6 @@ class ZslSnapshotCaptureSession : public CaptureSession {
 
   using GetProcessBlockFactoryFunc = ExternalProcessBlockFactory* (*)();
   GetProcessBlockFactoryFunc snapshot_process_block_factory_;
-  // Opened library handles that should be closed on destruction
-  void* snapshot_process_block_lib_handle_ = nullptr;
 
   // Partial result count reported by HAL
   uint32_t partial_result_count_ = 1;

@@ -54,7 +54,7 @@ struct CaptureSessionEntryFuncs {
 using WrapperCaptureSessionCreateFunc =
     std::function<std::unique_ptr<CaptureSession>(
         const StreamConfiguration& stream_config,
-        const std::vector<ExternalCaptureSessionFactory*>&
+        const std::vector<std::unique_ptr<ExternalCaptureSessionFactory>>&
             external_capture_session_entries,
         const std::vector<CaptureSessionEntryFuncs>& capture_session_entries,
         HwlSessionCallback hwl_session_callback,
@@ -77,7 +77,7 @@ std::unique_ptr<CaptureSession> CreateCaptureSession(
     const StreamConfiguration& stream_config,
     const std::vector<WrapperCaptureSessionEntryFuncs>&
         wrapper_capture_session_entries,
-    const std::vector<ExternalCaptureSessionFactory*>&
+    const std::vector<std::unique_ptr<ExternalCaptureSessionFactory>>&
         external_capture_session_entries,
     const std::vector<CaptureSessionEntryFuncs>& capture_session_entries,
     HwlSessionCallback hwl_session_callback,
