@@ -74,7 +74,7 @@ int CameraServiceMain(const CameraServiceOptions& options) {
 #endif
 
   std::shared_ptr<ICameraProvider> camera_provider =
-      AidlCameraProvider::Create();
+      AidlCameraProvider::Create(options.entry_points);
   if (camera_provider == nullptr) {
     return android::NO_INIT;
   }

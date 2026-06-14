@@ -22,7 +22,6 @@
 #include "zsl_snapshot_capture_session.h"
 
 #include <android-base/properties.h>
-#include <dlfcn.h>
 #include <log/log.h>
 #include <sys/stat.h>
 #include <utils/Trace.h>
@@ -86,28 +85,19 @@ bool IsSwDenoiseSnapshotCompatible(const CaptureRequest& request) {
 std::unique_ptr<ProcessBlock>
 ZslSnapshotCaptureSession::CreateSnapshotProcessBlock() {
   ATRACE_CALL();
-#if GCH_HWL_USE_DLOPEN
-  return nullptr;
-#else
-  if (GetSnapshotProcessBlockFactory == nullptr) {
-    ALOGE("%s: snapshot process block does not exist", __FUNCTION__);
-    return nullptr;
-  }
-  snapshot_process_block_factory_ = GetSnapshotProcessBlockFactory;
-  return GetSnapshotProcessBlockFactory()->CreateProcessBlock(
-      camera_device_session_hwl_);
-#endif
+  // Constructor enforces that the functor is non-null, no need to check again
+  return create_zsl_snapshot_process_block_(camera_device_session_hwl_);
 }
 
 bool ZslSnapshotCaptureSession::IsStreamConfigurationSupported(
     CameraDeviceSessionHwl* device_session_hwl,
-    const StreamConfiguration& stream_config) {
+    const StreamConfiguration& stream_config,
+    const CreateZslSnapshotProcessBlockFunc& create_zsl_snapshot_process_block) {
   ATRACE_CALL();
-#if GCH_HWL_USE_DLOPEN
-  ALOGE("%s: GCH_HWL_USE_DLOPEN is not supported", __FUNCTION__);
-  return false;
-#endif
-
+  if (!create_zsl_snapshot_process_block) {
+    ALOGI("%s: snapshot process block creator does not exist", __FUNCTION__);
+    return false;
+  }
   if (device_session_hwl == nullptr) {
     ALOGE("%s: device_session_hwl is nullptr", __FUNCTION__);
     return false;
@@ -187,26 +177,15 @@ std::unique_ptr<CaptureSession> ZslSnapshotCaptureSession::Create(
     CameraBufferAllocatorHwl* camera_buffer_allocator_hwl,
     CameraDeviceSessionHwl* camera_device_session_hwl,
     std::vector<HalStream>* hal_configured_streams,
+    CreateZslSnapshotProcessBlockFunc create_zsl_snapshot_process_block,
     ProcessCaptureResultFunc process_capture_result, NotifyFunc notify) {
   ATRACE_CALL();
-#if GCH_HWL_USE_DLOPEN
-  ALOGE("ZslSnapshotCaptureSession not supported with GCH_HWL_USE_DLOPEN");
-  (void)stream_config;
-  (void)external_capture_session_entries;
-  (void)capture_session_entries;
-  (void)hwl_session_callback;
-  (void)camera_buffer_allocator_hwl;
-  (void)camera_device_session_hwl;
-  (void)hal_configured_streams;
-  (void)process_capture_result;
-  (void)notify;
-  return nullptr;
-#else
   auto session =
       std::unique_ptr<ZslSnapshotCaptureSession>(new ZslSnapshotCaptureSession(
           external_capture_session_entries, capture_session_entries,
           std::move(hwl_session_callback), camera_buffer_allocator_hwl,
-          camera_device_session_hwl));
+          camera_device_session_hwl,
+          std::move(create_zsl_snapshot_process_block)));
   if (session == nullptr) {
     ALOGE("%s: Creating ZslSnapshotCaptureSession failed.", __FUNCTION__);
     return nullptr;
@@ -221,7 +200,6 @@ std::unique_ptr<CaptureSession> ZslSnapshotCaptureSession::Create(
     return nullptr;
   }
   return session;
-#endif
 }
 
 ZslSnapshotCaptureSession::~ZslSnapshotCaptureSession() {
@@ -565,12 +543,20 @@ ZslSnapshotCaptureSession::ZslSnapshotCaptureSession(
     const std::vector<CaptureSessionEntryFuncs>& capture_session_entries,
     HwlSessionCallback hwl_session_callback,
     CameraBufferAllocatorHwl* camera_buffer_allocator_hwl,
-    CameraDeviceSessionHwl* camera_device_session_hwl)
+    CameraDeviceSessionHwl* camera_device_session_hwl,
+    CreateZslSnapshotProcessBlockFunc create_zsl_snapshot_process_block)
     : external_capture_session_entries_(external_capture_session_entries),
       capture_session_entries_(capture_session_entries),
       hwl_session_callback_(std::move(hwl_session_callback)),
       camera_buffer_allocator_hwl_(camera_buffer_allocator_hwl),
-      camera_device_session_hwl_(camera_device_session_hwl) {
+      camera_device_session_hwl_(camera_device_session_hwl),
+      create_zsl_snapshot_process_block_(
+          std::move(create_zsl_snapshot_process_block)) {
+  if (create_zsl_snapshot_process_block_ == nullptr) {
+    LOG_ALWAYS_FATAL(
+        "Attempted to create ZslSnapshotCaptureSession with null "
+        "create_zsl_snapshot_process_block");
+  }
 }
 
 status_t ZslSnapshotCaptureSession::Initialize(
@@ -579,7 +565,8 @@ status_t ZslSnapshotCaptureSession::Initialize(
     ProcessCaptureResultFunc process_capture_result, NotifyFunc notify,
     std::vector<HalStream>* hal_configured_streams) {
   ATRACE_CALL();
-  if (!IsStreamConfigurationSupported(camera_device_session_hwl, stream_config)) {
+  if (!IsStreamConfigurationSupported(camera_device_session_hwl, stream_config,
+                                      create_zsl_snapshot_process_block_)) {
     ALOGE("%s: stream configuration is not supported.", __FUNCTION__);
     return BAD_VALUE;
   }

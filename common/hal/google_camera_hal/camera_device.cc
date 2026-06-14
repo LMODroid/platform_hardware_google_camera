@@ -146,6 +146,7 @@ std::mutex CameraDevice::applied_memory_config_mutex_;
 
 std::unique_ptr<CameraDevice> CameraDevice::Create(
     std::unique_ptr<CameraDeviceHwl> camera_device_hwl,
+    const EntryPoints& entry_points,
     CameraBufferAllocatorHwl* camera_allocator_hwl) {
   ATRACE_CALL();
   auto device = std::unique_ptr<CameraDevice>(new CameraDevice());
@@ -155,8 +156,8 @@ std::unique_ptr<CameraDevice> CameraDevice::Create(
     return nullptr;
   }
 
-  status_t res =
-      device->Initialize(std::move(camera_device_hwl), camera_allocator_hwl);
+  status_t res = device->Initialize(std::move(camera_device_hwl), entry_points,
+                                    camera_allocator_hwl);
   if (res != OK) {
     ALOGE("%s: Initializing CameraDevice failed: %s (%d).", __FUNCTION__,
           strerror(-res), res);
@@ -179,6 +180,7 @@ std::unique_ptr<CameraDevice> CameraDevice::Create(
 
 status_t CameraDevice::Initialize(
     std::unique_ptr<CameraDeviceHwl> camera_device_hwl,
+    const EntryPoints& entry_points,
     CameraBufferAllocatorHwl* camera_allocator_hwl) {
   ATRACE_CALL();
   if (camera_device_hwl == nullptr) {
@@ -189,15 +191,11 @@ status_t CameraDevice::Initialize(
   public_camera_id_ = camera_device_hwl->GetCameraId();
   camera_device_hwl_ = std::move(camera_device_hwl);
   camera_allocator_hwl_ = camera_allocator_hwl;
-  status_t res = LoadExternalCaptureSession();
-  if (res != OK) {
-    ALOGE("%s: Loading external capture sessions failed: %s(%d)", __FUNCTION__,
-          strerror(-res), res);
-    return res;
-  }
-
+  create_capture_session_factory_ = entry_points.create_capture_session_factory;
+  create_zsl_snapshot_process_block_ =
+      entry_points.create_zsl_snapshot_process_block;
   std::unique_ptr<HalCameraMetadata> static_metadata;
-  res = camera_device_hwl_->GetCameraCharacteristics(&static_metadata);
+  status_t res = camera_device_hwl_->GetCameraCharacteristics(&static_metadata);
   if (res != OK) {
     ALOGE("%s: Getting camera characteristics failed: %s(%d)", __FUNCTION__,
           strerror(-res), res);
@@ -379,9 +377,9 @@ status_t CameraDevice::CreateCameraDeviceSession(
     return res;
   }
 
-  *session = CameraDeviceSession::Create(std::move(session_hwl),
-                                         external_session_factory_entries_,
-                                         camera_allocator_hwl_);
+  *session = CameraDeviceSession::Create(
+      std::move(session_hwl), create_capture_session_factory_,
+      create_zsl_snapshot_process_block_, camera_allocator_hwl_);
   if (*session == nullptr) {
     ALOGE("%s: Creating a CameraDeviceSession failed: %s(%d)", __FUNCTION__,
           strerror(-res), res);
@@ -414,24 +412,6 @@ bool CameraDevice::IsStreamCombinationSupported(
 
 void CameraDevice::WarmUp() {
   camera_device_hwl_->WarmUp();
-}
-
-status_t CameraDevice::LoadExternalCaptureSession() {
-  ATRACE_CALL();
-
-#if !GCH_HWL_USE_DLOPEN
-  if (external_session_factory_entries_.size() > 0) {
-    ALOGI("%s: External capture session libraries already loaded; skip.",
-          __FUNCTION__);
-    return OK;
-  }
-
-  if (GetCaptureSessionFactory) {
-    external_session_factory_entries_.push_back(GetCaptureSessionFactory);
-  }
-#endif
-
-  return OK;
 }
 
 CameraDevice::~CameraDevice() {

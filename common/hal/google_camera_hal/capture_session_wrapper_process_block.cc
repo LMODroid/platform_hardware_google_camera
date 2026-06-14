@@ -133,7 +133,9 @@ status_t CaptureSessionWrapperProcessBlock::ConfigureStreams(
       stream_config, /*wrapper_capture_session_entries=*/{},
       external_capture_session_entries_, capture_session_entries_,
       hwl_session_callback_, camera_buffer_allocator_hwl_,
-      camera_device_session_hwl_, hal_config_, process_capture_result_, notify_);
+      camera_device_session_hwl_, hal_config_,
+      /*create_zsl_snapshot_process_block=*/{}, process_capture_result_,
+      notify_);
   if (embedded_capture_session_ == nullptr) {
     ALOGE("%s: Not able to create embedded capture session.", __FUNCTION__);
     return BAD_VALUE;

@@ -63,7 +63,8 @@ std::vector<WrapperCaptureSessionEntryFuncs>
 
 std::unique_ptr<CameraDeviceSession> CameraDeviceSession::Create(
     std::unique_ptr<CameraDeviceSessionHwl> device_session_hwl,
-    std::vector<GetCaptureSessionFactoryFunc> external_session_factory_entries,
+    CreateCaptureSessionFactoryFunc create_capture_session_factory,
+    CreateZslSnapshotProcessBlockFunc create_zsl_snapshot_process_block,
     CameraBufferAllocatorHwl* camera_allocator_hwl) {
   ATRACE_CALL();
   if (device_session_hwl == nullptr) {
@@ -83,7 +84,8 @@ std::unique_ptr<CameraDeviceSession> CameraDeviceSession::Create(
 
   status_t res =
       session->Initialize(std::move(device_session_hwl), camera_allocator_hwl,
-                          external_session_factory_entries);
+                          std::move(create_capture_session_factory),
+                          std::move(create_zsl_snapshot_process_block));
   if (res != OK) {
     ALOGE("%s: Initializing CameraDeviceSession failed: %s (%d).", __FUNCTION__,
           strerror(-res), res);
@@ -394,7 +396,8 @@ status_t CameraDeviceSession::InitializeBufferManagement(
 status_t CameraDeviceSession::Initialize(
     std::unique_ptr<CameraDeviceSessionHwl> device_session_hwl,
     CameraBufferAllocatorHwl* camera_allocator_hwl,
-    std::vector<GetCaptureSessionFactoryFunc> external_session_factory_entries) {
+    CreateCaptureSessionFactoryFunc create_capture_session_factory,
+    CreateZslSnapshotProcessBlockFunc create_zsl_snapshot_process_block) {
   ATRACE_CALL();
   if (device_session_hwl == nullptr) {
     ALOGE("%s: device_session_hwl cannot be nullptr.", __FUNCTION__);
@@ -408,6 +411,8 @@ status_t CameraDeviceSession::Initialize(
   camera_id_ = device_session_hwl->GetCameraId();
   device_session_hwl_ = std::move(device_session_hwl);
   camera_allocator_hwl_ = camera_allocator_hwl;
+  create_zsl_snapshot_process_block_ =
+      std::move(create_zsl_snapshot_process_block);
 
   GraphicBufferMapper::preloadHal();
   InitializeCallbacks();
@@ -445,7 +450,7 @@ status_t CameraDeviceSession::Initialize(
     return res;
   }
 
-  res = LoadExternalCaptureSession(external_session_factory_entries);
+  res = LoadExternalCaptureSession(std::move(create_capture_session_factory));
   if (res != OK) {
     ALOGE("%s: Loading external capture sessions failed: %s(%d)", __FUNCTION__,
           strerror(-res), res);
@@ -564,7 +569,7 @@ void CameraDeviceSession::DeriveGroupedStreamIdMap() {
 }
 
 status_t CameraDeviceSession::LoadExternalCaptureSession(
-    std::vector<GetCaptureSessionFactoryFunc> external_session_factory_entries) {
+    CreateCaptureSessionFactoryFunc create_capture_session_factory) {
   ATRACE_CALL();
 
   if (external_capture_session_entries_.size() > 0) {
@@ -573,16 +578,14 @@ status_t CameraDeviceSession::LoadExternalCaptureSession(
     return OK;
   }
 
-  for (const auto& external_session_factory_t :
-       external_session_factory_entries) {
-    ExternalCaptureSessionFactory* external_session =
-        external_session_factory_t();
+  if (create_capture_session_factory) {
+    std::unique_ptr<ExternalCaptureSessionFactory> external_session =
+        create_capture_session_factory();
     if (!external_session) {
       ALOGE("%s: External session may be incomplete", __FUNCTION__);
-      continue;
+      return OK;
     }
-
-    external_capture_session_entries_.emplace_back(external_session);
+    external_capture_session_entries_.push_back(std::move(external_session));
   }
 
   return OK;
@@ -752,7 +755,8 @@ status_t CameraDeviceSession::ConfigureStreams(
       stream_config, kWrapperCaptureSessionEntries,
       external_capture_session_entries_, kCaptureSessionEntries,
       hwl_session_callback_, camera_allocator_hwl_, device_session_hwl_.get(),
-      &hal_config, camera_device_session_callback_.process_capture_result,
+      &hal_config, create_zsl_snapshot_process_block_,
+      camera_device_session_callback_.process_capture_result,
       camera_device_session_callback_.notify,
       camera_device_session_callback_.process_batch_capture_result,
       camera_device_session_callback_.notify_batch,

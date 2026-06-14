@@ -19,6 +19,7 @@
 
 #include <android-base/thread_annotations.h>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -29,6 +30,7 @@
 #include "camera_device_session_hwl.h"
 #include "capture_session.h"
 #include "capture_session_utils.h"
+#include "entry_points.h"
 #include "hal_camera_metadata.h"
 #include "hal_types.h"
 #include "hwl_types.h"
@@ -73,9 +75,6 @@ struct ThermalCallback {
   UnregisterThermalChangedCallbackFunc unregister_thermal_changed_callback;
 };
 
-// Entry point for getting an external capture session.
-using GetCaptureSessionFactoryFunc = ExternalCaptureSessionFactory* (*)();
-
 // CameraDeviceSession implements functions needed for the HIDL camera device
 // session interface, ICameraDeviceSession. It contains the methods to configure
 // and request captures from an active camera device.
@@ -89,7 +88,8 @@ class CameraDeviceSession {
   // lifetime of CameraDeviceSession
   static std::unique_ptr<CameraDeviceSession> Create(
       std::unique_ptr<CameraDeviceSessionHwl> device_session_hwl,
-      std::vector<GetCaptureSessionFactoryFunc> external_session_factory_entries,
+      CreateCaptureSessionFactoryFunc create_capture_session_factory,
+      CreateZslSnapshotProcessBlockFunc create_zsl_snapshot_process_block,
       CameraBufferAllocatorHwl* camera_allocator_hwl = nullptr);
 
   virtual ~CameraDeviceSession();
@@ -158,7 +158,8 @@ class CameraDeviceSession {
   status_t Initialize(
       std::unique_ptr<CameraDeviceSessionHwl> device_session_hwl,
       CameraBufferAllocatorHwl* camera_allocator_hwl,
-      std::vector<GetCaptureSessionFactoryFunc> external_session_factory_entries);
+      CreateCaptureSessionFactoryFunc create_capture_session_factory,
+      CreateZslSnapshotProcessBlockFunc create_zsl_snapshot_process_block);
 
   // Initialize callbacks from HWL and callbacks to the client.
   void InitializeCallbacks();
@@ -301,7 +302,7 @@ class CameraDeviceSession {
 
   // Load HAL external capture session libraries.
   status_t LoadExternalCaptureSession(
-      std::vector<GetCaptureSessionFactoryFunc> external_session_factory_entries);
+      CreateCaptureSessionFactoryFunc create_capture_session_factory);
 
   void InitializeZoomRatioMapper(HalCameraMetadata* characteristics);
 
@@ -390,8 +391,7 @@ class CameraDeviceSession {
   std::vector<std::unique_ptr<ExternalCaptureSessionFactory>>
       external_capture_session_entries_;
 
-  // Opened library handles that should be closed on destruction
-  std::vector<void*> external_capture_session_lib_handles_;
+  CreateZslSnapshotProcessBlockFunc create_zsl_snapshot_process_block_;
 
   // hwl allocator
   CameraBufferAllocatorHwl* camera_allocator_hwl_ = nullptr;
