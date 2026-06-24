@@ -21,6 +21,7 @@
 
 #include <inttypes.h>
 #include <log/log.h>
+#include <algorithm>
 
 #include "EmulatedCameraDeviceInfo.h"
 
@@ -777,6 +778,22 @@ status_t EmulatedCameraDeviceInfo::InitializeControlDefaults() {
       }
       available_fps_ranges_.push_back(range);
     }
+    // Sort available_fps_ranges_ to comply with CTS requirements.
+    std::sort(available_fps_ranges_.begin(), available_fps_ranges_.end(),
+              [](const FPSRange& a, const FPSRange& b) {
+                if (a.max_fps != b.max_fps) {
+                  return a.max_fps < b.max_fps;
+                }
+                return a.min_fps < b.min_fps;
+              });
+    // Update the static metadata with sorted ranges.
+    std::vector<int32_t> sorted_ranges;
+    for (const auto& range : available_fps_ranges_) {
+      sorted_ranges.push_back(range.min_fps);
+      sorted_ranges.push_back(range.max_fps);
+    }
+    static_metadata_->Set(ANDROID_CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES,
+                          sorted_ranges.data(), sorted_ranges.size());
   } else {
     ALOGE("%s: No available framerate ranges!", __FUNCTION__);
     return BAD_VALUE;
