@@ -165,7 +165,7 @@ std::unique_ptr<Buffers> EmulatedRequestProcessor::CreateSensorBuffers(
     if (session_callback_.request_stream_buffers != nullptr) {
       std::vector<StreamBuffer> one_requested_buffer;
       status_t res = session_callback_.request_stream_buffers(
-          buffer.stream_id, 1, &one_requested_buffer);
+          buffer.stream_id, 1, &one_requested_buffer, frame_number);
       if (res != OK) {
         ALOGE("%s: request_stream_buffers failed: %s(%d)", __FUNCTION__,
               strerror(-res), res);
