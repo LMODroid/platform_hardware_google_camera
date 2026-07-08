@@ -354,11 +354,11 @@ void CameraDeviceSession::InitializeCallbacks() {
                  const std::vector<StreamGroupState>& state) {
             OverridePendingRequest(frame_number, state);
           });
-  hwl_session_callback_.request_stream_buffers =
-      HwlRequestBuffersFunc([this](int32_t stream_id, uint32_t num_buffers,
-                                   std::vector<StreamBuffer>* buffers) {
-        return RequestBuffersFromStreamBufferCacheManager(stream_id,
-                                                          num_buffers, buffers);
+  hwl_session_callback_.request_stream_buffers = HwlRequestBuffersFunc(
+      [this](int32_t stream_id, uint32_t num_buffers,
+             std::vector<StreamBuffer>* buffers, uint32_t frame_number) {
+        return RequestBuffersFromStreamBufferCacheManager(
+            stream_id, num_buffers, buffers, frame_number);
       });
 
   hwl_session_callback_.return_stream_buffers =
@@ -1877,8 +1877,8 @@ status_t CameraDeviceSession::RegisterStreamsIntoCacheManagerLocked(
 }
 
 status_t CameraDeviceSession::RequestBuffersFromStreamBufferCacheManager(
-    int32_t stream_id, uint32_t num_buffers,
-    std::vector<StreamBuffer>* buffers) {
+    int32_t stream_id, uint32_t num_buffers, std::vector<StreamBuffer>* buffers,
+    uint32_t frame_number) {
   if (num_buffers != 1) {
     ALOGE(
         "%s: Only one buffer per request can be handled now. num_buffers = %d",
@@ -1911,8 +1911,8 @@ status_t CameraDeviceSession::RequestBuffersFromStreamBufferCacheManager(
   // to
   // ::android::hardware::camera::device::V3_5::StreamBufferRequestError.
   if (buffer_request_result.is_placeholder_buffer) {
-    ALOGI("%s: [sbc] Placeholder buffer returned for stream: %d", __FUNCTION__,
-          stream_id);
+    ALOGI("%s: [sbc] Placeholder buffer returned for stream: %d, frame: %d",
+          __FUNCTION__, stream_id, frame_number);
     {
       std::lock_guard<std::mutex> lock(request_record_lock_);
       placeholder_buffer_observed_.insert(buffer_request_result.buffer.buffer);
@@ -1920,9 +1920,9 @@ status_t CameraDeviceSession::RequestBuffersFromStreamBufferCacheManager(
   }
 
   ALOGV("%s: [sbc] => HWL Acquired buf[%p] buf_id[%" PRIu64
-        "] strm[%d] placeholder[%d]",
+        "] strm[%d] frm[%u] placeholder[%d]",
         __FUNCTION__, buffer_request_result.buffer.buffer,
-        buffer_request_result.buffer.buffer_id, stream_id,
+        buffer_request_result.buffer.buffer_id, stream_id, frame_number,
         buffer_request_result.is_placeholder_buffer);
 
   buffers->push_back(buffer_request_result.buffer);
