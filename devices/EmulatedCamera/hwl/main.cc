@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <cstdlib>
 #include <dlfcn.h>
 #include <log/log.h>
 
